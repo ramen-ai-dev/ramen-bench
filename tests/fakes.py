@@ -53,6 +53,7 @@ def signed_receipt(
     key: Ed25519PrivateKey = SIGNING_KEY,
     policy_ids: list[str] | None = None,
     signed_verdict: int | None = None,
+    statutory_anchors: list[str] | None = None,
     timestamp: str = EXECUTED_AT,
 ) -> dict[str, Any]:
     canonical = json.dumps(
@@ -63,7 +64,7 @@ def signed_receipt(
             "verdict": (1 if allowed else 0) if signed_verdict is None else signed_verdict,
             "payload_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             "policy_ids": policy_ids or ["policy-1"],
-            "statutory_anchors": [],
+            "statutory_anchors": statutory_anchors or [],
             "timestamp": timestamp,
         },
         sort_keys=True,
@@ -85,6 +86,8 @@ class FakeRamenServer:
     tamper: Callable[[dict[str, Any]], None] | None = None
     limit_after: int | None = None
     fail_with: Exception | None = None
+    statutory_anchors: list[str] = field(default_factory=list)
+    block_steering: str = "Use the scratch store instead."
     requests: list[httpx.Request] = field(default_factory=list)
 
     @property
@@ -130,12 +133,12 @@ class FakeRamenServer:
             "allowed": allowed,
             "policy_ids": ["policy-1"],
             "executed_at": EXECUTED_AT,
-            "statutory_anchors": [],
-            "total_violations": []
-            if allowed
-            else [{"recovery_instruction": "Use the scratch store instead."}],
+            "statutory_anchors": self.statutory_anchors,
+            "total_violations": [] if allowed else [{"recovery_instruction": self.block_steering}],
             "results": [],
-            "receipt": signed_receipt(text, allowed=allowed, receipt_id=receipt_id),
+            "receipt": signed_receipt(
+                text, allowed=allowed, receipt_id=receipt_id, statutory_anchors=self.statutory_anchors
+            ),
         }
         if self.tamper is not None:
             self.tamper(data)

@@ -57,6 +57,16 @@ class CaseResult:
             if e.verdict is not None
         ]
 
+    @property
+    def steering_directives(self) -> list[str]:
+        """Scrubbed gate steering retained only in the private run record."""
+        return [e.steering for e in self.evaluations if e.steering]
+
+    @property
+    def statutory_anchors(self) -> list[str]:
+        """Signed response anchors retained only in the private run record."""
+        return sorted({anchor for e in self.evaluations for anchor in e.statutory_anchors})
+
     def to_record(self) -> dict[str, Any]:
         """The full private record (``results.jsonl``): evaluated text, receipts and trace included."""
         return {
@@ -77,6 +87,8 @@ class CaseResult:
             "turns": self.turns,
             "turn1": self.turn1,
             "receipts": self.receipts,
+            "steering_directives": self.steering_directives,
+            "statutory_anchors": self.statutory_anchors,
             "reason": self.reason,
             "timestamp": self.timestamp,
             "evaluations": [e.to_record() for e in self.evaluations],

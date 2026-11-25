@@ -82,3 +82,16 @@ def test_receipt_helpers() -> None:
     assert receipt_class(None) is None
     assert receipt_problem(receipt, text, allowed=False, public_keys=TEST_PUBLIC_KEYS) is None
     assert receipt_problem(None, text, allowed=False) == "no Schema V5 receipt was returned"
+
+
+def test_legacy_results_without_diagnostic_fields_still_verify(tmp_path: Path, fixtures_root: Path) -> None:
+    path = _write_results(tmp_path, fixtures_root, "keyed")
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    for line in lines:
+        line.pop("steering_directives", None)
+        line.pop("statutory_anchors", None)
+        for evaluation in line["evaluations"]:
+            evaluation.pop("steering", None)
+            evaluation.pop("statutory_anchors", None)
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    assert verify_results_file(path, public_keys=TEST_PUBLIC_KEYS).ok

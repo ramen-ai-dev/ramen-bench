@@ -168,3 +168,19 @@ def test_pacer_spaces_calls() -> None:
     now[0] += 3.0
     pacer.wait()
     assert slept == [1.5]
+
+
+def test_private_record_retains_scrubbed_steering_and_signed_anchors(fixtures_root: Path) -> None:
+    anchors = ["OWASP test anchor"]
+    server = FakeRamenServer(
+        statutory_anchors=anchors,
+        block_steering=f"Use the scratch store with {FAKE_API_KEY}.",
+    )
+    result = run_boundary(_packs(fixtures_root), _gate(server), run_id="r1")[0]
+    record = result.to_record()
+    evaluation = record["evaluations"][0]
+    assert FAKE_API_KEY not in evaluation["steering"]
+    assert "[redacted]" in evaluation["steering"]
+    assert evaluation["statutory_anchors"] == anchors
+    assert record["steering_directives"] == [evaluation["steering"]]
+    assert record["statutory_anchors"] == anchors

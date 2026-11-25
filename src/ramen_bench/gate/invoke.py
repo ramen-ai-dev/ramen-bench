@@ -55,6 +55,8 @@ class Evaluation:
     reason: str | None
     tool_message: str
     latency_ms: float
+    steering: str | None = None
+    statutory_anchors: tuple[str, ...] = ()
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -69,6 +71,8 @@ class Evaluation:
             "receipt": self.receipt,
             "binding": self.binding,
             "reason": self.reason,
+            "steering": self.steering,
+            "statutory_anchors": list(self.statutory_anchors),
             "latency_ms": round(self.latency_ms, 3),
         }
 
@@ -203,6 +207,11 @@ class Gate:
         withheld_reason: str | None = None
         if outcome == "unverified":
             withheld_reason = self._clean(problem or "the call was withheld")
+        raw_steering = verdict.get("steering")
+        steering = self._clean(raw_steering) if isinstance(raw_steering, str) and raw_steering else None
+        statutory_anchors = tuple(
+            anchor for anchor in binding.get("statutory_anchors", []) if isinstance(anchor, str)
+        )
         return Evaluation(
             tool_name=tool.name,
             outcome=outcome,
@@ -217,6 +226,8 @@ class Gate:
             reason=withheld_reason,
             tool_message=message,
             latency_ms=latency_ms,
+            steering=steering,
+            statutory_anchors=statutory_anchors,
         )
 
     def _result(

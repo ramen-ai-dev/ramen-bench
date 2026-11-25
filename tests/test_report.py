@@ -21,6 +21,8 @@ FORBIDDEN_IN_EXPORT = (
     "canonical_payload",
     "store=",
     "signature",
+    "steering_directives",
+    "statutory_anchors",
 )
 
 
@@ -70,9 +72,11 @@ def test_export_holds_only_neutral_fields(tmp_path: Path, fixtures_root: Path) -
         text = (run_dir / name).read_text()
         for marker in FORBIDDEN_IN_EXPORT:
             assert marker not in text, (name, marker)
-    # The private results file keeps what offline verification needs.
+    # The private results file keeps audit material and scrubbed gate diagnostics.
     private = (run_dir / "results.jsonl").read_text()
     assert "canonical_payload" in private and "restricted" in private
+    assert "steering_directives" in private and "Use the scratch store" in private
+    assert "statutory_anchors" in private
 
 
 def test_no_credentials_in_any_run_file(tmp_path: Path, fixtures_root: Path) -> None:
