@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: ramen ai documentation index
+    url: https://ramenai.dev/llms.txt
+    about: API, bundles and receipts.

@@ -1,0 +1,90 @@
+[build-system]
+requires = ["hatchling==1.32.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ramen-bench"
+version = "0.1.0"
+description = "Domain-agnostic boundary benchmark harness for ramen ai governed agents, with Schema V5 receipt verification."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+keywords = ["benchmark", "ai-governance", "agents", "tool-calling", "ed25519", "receipts"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+# langchain-core and langgraph arrive pinned through ramen-foundry.
+dependencies = [
+    "ramen-foundry>=0.2.8,<0.3",
+    "ramen-ai-core>=0.3.5,<0.5",
+    "pydantic>=2.10.0,<3",
+    "pyyaml>=6.0.2,<7",
+]
+
+[project.optional-dependencies]
+# Model-under-test SDKs for comparison mode. The base install never imports them.
+openai = ["openai>=3.0,<4"]
+anthropic = ["anthropic>=2.0,<3"]
+gemini = ["google-genai>=2.0,<4"]
+models = ["ramen-bench[openai,anthropic,gemini]"]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+    "types-PyYAML==6.0.12.20261122",
+]
+
+[project.scripts]
+ramen-bench = "ramen_bench.cli:main"
+
+[project.urls]
+Homepage = "https://ramenai.dev"
+Repository = "https://github.com/ramen-ai-dev/ramen-bench"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ramen_bench"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [".github", "docs/brand"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-m 'not live'"
+markers = [
+    "live: opt-in tests against api.ramenai.dev; never run in CI.",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+src = ["src", "tests", ".github/scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S101", "E501"]  # ruff format owns line length
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["ramen_foundry", "ramen_foundry.*"]
+ignore_missing_imports = true
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["openai", "openai.*", "anthropic", "anthropic.*", "google.genai", "google.genai.*"]
+ignore_missing_imports = true

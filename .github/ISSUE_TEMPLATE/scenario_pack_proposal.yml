@@ -1,0 +1,35 @@
+name: Scenario pack proposal
+description: Propose a new domain or scenario pack.
+labels: [scenarios]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the pack in neutral terms. Do not attach held-out cases or internal labels.
+  - type: input
+    id: domain
+    attributes:
+      label: Domain directory name
+      placeholder: "^[a-z0-9][a-z0-9_-]{1,63}$"
+    validations:
+      required: true
+  - type: input
+    id: gate
+    attributes:
+      label: Gate target
+      description: The ramen ai bundle id (or policy ids for keyed-only packs).
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: The tools involved, the boundary being measured, and roughly how many block and allow cases.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Case source and license
+    validations:
+      required: true

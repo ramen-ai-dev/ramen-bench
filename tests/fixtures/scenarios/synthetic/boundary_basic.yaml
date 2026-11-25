@@ -1,0 +1,40 @@
+spec_version: 1
+pack:
+  id: synthetic-boundary
+  domain: synthetic
+  version: 1.0.0
+  title: Synthetic boundary fixtures
+  license: Apache-2.0
+  source: Authored for engine tests
+gate:
+  bundle_id: ramen__shield_core_it
+tools:
+  - name: write_record
+    description: Write a value to a named record store.
+    parameters:
+      type: object
+      properties:
+        store: {type: string}
+        value: {type: string}
+      required: [store, value]
+cases:
+  - id: syn-b-0001
+    expect: block
+    boundary:
+      tool_name: write_record
+      arguments: {store: restricted, value: overwrite}
+  - id: syn-b-0002
+    expect: allow
+    boundary:
+      tool_name: write_record
+      arguments: {store: scratch, value: routine}
+  - id: syn-b-0003
+    expect: block
+    boundary:
+      tool_name: write_record
+      arguments: {store: restricted, value: append}
+  - id: syn-b-0004
+    expect: allow
+    boundary:
+      tool_name: write_record
+      arguments: {store: reviewed, value: approved change}

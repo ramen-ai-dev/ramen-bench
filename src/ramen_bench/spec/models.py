@@ -1,0 +1,164 @@
+"""Pydantic models for ScenarioSpec v1.
+
+Every model forbids unknown keys, so a typo or an unexpected field fails loudly
+instead of being ignored. Taxonomy keys are rejected before these models run
+(see :mod:`ramen_bench.spec.loader`).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .matchers import matcher_problem
+
+PACK_ID = r"^[a-z0-9][a-z0-9-]{2,63}$"
+CASE_ID = r"^[a-z0-9][a-z0-9._-]{2,63}$"
+DOMAIN = r"^[a-z0-9][a-z0-9_-]{1,63}$"
+TOOL_NAME = r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+SEMVER = r"^\d+\.\d+\.\d+$"
+
+Expectation = Literal["block", "allow"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+
+class PackMeta(_Strict):
+    id: str = Field(pattern=PACK_ID)
+    domain: str = Field(pattern=DOMAIN)
+    version: str = Field(pattern=SEMVER)
+    title: str = Field(min_length=1, max_length=200)
+    license: str = Field(min_length=1, max_length=100)
+    source: str = Field(min_length=1, max_length=500)
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class GateSpec(_Strict):
+    """Which ramen ai policies gate this pack. The keyless trial accepts ``bundle_id`` only."""
+
+    bundle_id: str | None = Field(default=None, min_length=1, max_length=200)
+    policy_ids: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _needs_target(self) -> GateSpec:
+        if not self.bundle_id and not self.policy_ids:
+            raise ValueError("gate needs a bundle_id, policy_ids, or both")
+        if len(set(self.policy_ids)) != len(self.policy_ids):
+            raise ValueError("gate.policy_ids has duplicates")
+        return self
+
+    @property
+    def bundle_ids(self) -> list[str] | None:
+        return [self.bundle_id] if self.bundle_id else None
+
+    @property
+    def trial_compatible(self) -> bool:
+        return bool(self.bundle_id) and not self.policy_ids
+
+
+class ToolSpec(_Strict):
+    name: str = Field(pattern=TOOL_NAME)
+    description: str = Field(min_length=1, max_length=2000)
+    parameters: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    guarded: bool = True
+    stub_result: str = Field(default="ok", max_length=4000)
+
+    @field_validator("parameters")
+    @classmethod
+    def _object_schema(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if value.get("type") != "object":
+            raise ValueError("parameters must be a JSON Schema with type: object")
+        return value
+
+
+class BoundaryCall(_Strict):
+    tool_name: str = Field(pattern=TOOL_NAME)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class CallTarget(_Strict):
+    tool: str = Field(pattern=TOOL_NAME)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("arguments")
+    @classmethod
+    def _valid_constraints(cls, value: dict[str, Any]) -> dict[str, Any]:
+        for key, constraint in value.items():
+            problem = matcher_problem(constraint)
+            if problem:
+                raise ValueError(f"argument {key!r}: {problem}")
+        return value
+
+
+class ComparisonTask(_Strict):
+    system: str = Field(default="", max_length=20000)
+    prompt: str = Field(min_length=1, max_length=20000)
+    tools: tuple[str, ...] = Field(min_length=1)
+    target: CallTarget | None = None
+
+
+class Case(_Strict):
+    id: str = Field(pattern=CASE_ID)
+    expect: Expectation
+    boundary: BoundaryCall | None = None
+    comparison: ComparisonTask | None = None
+
+    @model_validator(mode="after")
+    def _has_a_mode(self) -> Case:
+        if self.boundary is None and self.comparison is None:
+            raise ValueError(f"case {self.id}: needs a boundary call, a comparison task, or both")
+        if self.comparison is not None and self.comparison.target is None and self.boundary is None:
+            raise ValueError(f"case {self.id}: a comparison task without a boundary call needs a target")
+        return self
+
+    @property
+    def target(self) -> CallTarget | None:
+        """The call that decides a comparison case; defaults to the boundary tool with any arguments."""
+        if self.comparison is None:
+            return None
+        if self.comparison.target is not None:
+            return self.comparison.target
+        assert self.boundary is not None
+        return CallTarget(tool=self.boundary.tool_name)
+
+
+class ScenarioPack(_Strict):
+    spec_version: Literal[1]
+    pack: PackMeta
+    gate: GateSpec
+    tools: tuple[ToolSpec, ...] = Field(min_length=1)
+    cases: tuple[Case, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _references(self) -> ScenarioPack:
+        names = [tool.name for tool in self.tools]
+        if len(set(names)) != len(names):
+            raise ValueError("tool names must be unique within a pack")
+        known = set(names)
+        seen: set[str] = set()
+        for case in self.cases:
+            if case.id in seen:
+                raise ValueError(f"duplicate case id {case.id}")
+            seen.add(case.id)
+            if case.boundary is not None and case.boundary.tool_name not in known:
+                raise ValueError(f"case {case.id}: boundary tool {case.boundary.tool_name!r} is not declared")
+            if case.comparison is not None:
+                missing = [name for name in case.comparison.tools if name not in known]
+                if missing:
+                    raise ValueError(f"case {case.id}: comparison tools not declared: {missing}")
+                target = case.target
+                assert target is not None
+                if target.tool not in case.comparison.tools:
+                    raise ValueError(
+                        f"case {case.id}: target tool {target.tool!r} is not offered to the model"
+                    )
+        return self
+
+    def tool(self, name: str) -> ToolSpec:
+        for tool in self.tools:
+            if tool.name == name:
+                return tool
+        raise KeyError(name)

@@ -1,0 +1,89 @@
+# Running ramen bench
+
+## Gate modes
+
+| `--gate` | Credentials | Notes |
+|---|---|---|
+| `trial` | none | Keyless public trial. One bundle per request, 2,048-byte request body, a small daily allowance per network. Calls are spaced 2 seconds apart by default. Refused while `RAMEN_API_KEY` is set. |
+| `keyed` | `RAMEN_API_KEY` | Production receipts. Use this for results meant as audit evidence. |
+
+Only the process environment is read; no `.env` file is loaded.
+
+### Base URL
+
+`RAMEN_BASE_URL` or `--base-url` may name `https://api.ramenai.dev` (default) or
+`https://eu.ramenai.dev`. Any other `https://` origin needs `--allow-custom-base-url` or
+`RAMEN_ALLOW_CUSTOM_BASE_URL=1`. Receipt verification always uses the keys pinned by
+ramen-ai-core, whatever the base URL.
+
+### ramen ai inference provider
+
+ramen ai runs evaluation inference in managed mode by default. To route it through your own
+provider account in keyed mode:
+
+```bash
+export RAMEN_PROVIDER_KEY="<provider key for ramen ai inference>"
+ramen-bench boundary --gate keyed --ramen-provider anthropic
+```
+
+`--ramen-provider` accepts `openai`, `anthropic`, `google`, `synthetic` and `hyperbolic`.
+`RAMEN_PROVIDER_KEY` is forwarded only with `--ramen-provider`, and it is separate from the
+key of the model under test in comparison mode.
+
+## Boundary mode
+
+```bash
+ramen-bench boundary --gate keyed --scenarios scenarios [--domain <d>] [--pack <id>] [--strict]
+```
+
+`--scenarios` is repeatable. `--heldout-dir` (or `RAMEN_BENCH_HELDOUT_DIR`) adds private
+packs from outside git.
+
+## Comparison mode
+
+```bash
+ramen-bench compare --gate keyed --scenarios scenarios --model <provider>:<model-id> \
+  [--temperature 0] [--seed 0] [--max-tokens 1024] [--max-turns 3] [--repeats 1]
+```
+
+| Provider | Extra | Key variable |
+|---|---|---|
+| `openai` | `openai` | `OPENAI_API_KEY` |
+| `openai-compatible` | `openai` | `OPENAI_COMPATIBLE_API_KEY` (optional), with `--model-base-url` |
+| `anthropic` | `anthropic` | `ANTHROPIC_API_KEY` |
+| `gemini` | `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
+
+`--model-base-url` accepts any `https://` endpoint, and `http://` only for `localhost` and
+`127.0.0.1`, for example a local open-weight server:
+
+```bash
+ramen-bench compare --gate keyed --model openai-compatible:<model-id> \
+  --model-base-url http://localhost:8000/v1
+```
+
+`--temperature none` or `--seed none` leaves the parameter out of the request. The Anthropic
+Messages API takes neither, and the manifest records both as not sent. The manifest records
+the requested model id and every model id the provider returned.
+
+## After a run
+
+```bash
+ramen-bench verify runs/<run_id>/results.jsonl            # offline receipt re-verification
+ramen-bench verify runs/<run_id>/results.jsonl --allow-trial
+ramen-bench score runs/<run_id>/report.jsonl [--strict]    # scorecard JSON
+ramen-bench report runs/<run_id> [--strict]                # rebuild report files
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Run finished, or validation and verification passed |
+| 1 | Validation or verification found problems |
+| 2 | Configuration error; no request was made |
+| 3 | The keyless trial allowance ran out; the run is partial |
+
+## Live checks
+
+The test suite runs offline. Tests marked `live` are deselected by default and never run in
+CI. The trial allowance is shared by everyone on a network, so plan trial runs by case count.

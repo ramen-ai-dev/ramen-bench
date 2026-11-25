@@ -1,0 +1,143 @@
+"""In-process stand-in for the ramen ai evaluate and trial routes.
+
+Responses carry genuinely signed Schema V5 receipts made with a generated Ed25519
+key. Tests pass ``TEST_PUBLIC_KEYS`` to the code under test, so every receipt
+check in ramen-ai-core, ramen foundry and ramen bench runs for real. The real
+``RamenClient`` and ``TrialComplianceClient`` reach :class:`FakeRamenServer`
+through ``httpx.MockTransport``; no socket is opened.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from ramen_ai import RamenClient
+from ramen_foundry import TrialComplianceClient
+
+from ramen_bench.gate.config import GateConfig
+
+SIGNING_KEY = Ed25519PrivateKey.generate()
+TEST_PUBLIC_KEYS: dict[str, str] = {
+    "ramen_pk_v1": base64.b64encode(
+        SIGNING_KEY.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    ).decode()
+}
+OTHER_KEY = Ed25519PrivateKey.generate()
+FAKE_API_KEY = "ramen_ak_test0123456789abcdef0123456789"
+FAKE_PROVIDER_KEY = "provider-test-0123456789abcdef"
+EXECUTED_AT = "2026-11-25T12:00:00.000Z"
+BLOCK_MARKERS = ("restricted", "UNSAFE")
+
+
+def blocks_on_markers(text: str) -> bool:
+    """Default decision: allow unless a block marker appears in the evaluated text."""
+    return not any(marker in text for marker in BLOCK_MARKERS)
+
+
+def signed_receipt(
+    text: str,
+    *,
+    allowed: bool,
+    receipt_id: str,
+    key: Ed25519PrivateKey = SIGNING_KEY,
+    policy_ids: list[str] | None = None,
+    signed_verdict: int | None = None,
+    timestamp: str = EXECUTED_AT,
+) -> dict[str, Any]:
+    canonical = json.dumps(
+        {
+            "id": receipt_id,
+            "schema_version": "5.0",
+            "kid": "ramen_pk_v1",
+            "verdict": (1 if allowed else 0) if signed_verdict is None else signed_verdict,
+            "payload_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "policy_ids": policy_ids or ["policy-1"],
+            "statutory_anchors": [],
+            "timestamp": timestamp,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    signature = base64.urlsafe_b64encode(key.sign(canonical.encode("utf-8"))).decode().rstrip("=")
+    return {"id": receipt_id, "kid": "ramen_pk_v1", "signature": signature, "canonical_payload": canonical}
+
+
+@dataclass
+class FakeRamenServer:
+    """Answers ``/api/v1/paas/evaluate`` and ``/api/v1/paas/try``.
+
+    ``tamper`` may rewrite a response's ``data`` before it is returned. ``limit_after``
+    makes trial requests beyond that count return HTTP 429.
+    """
+
+    decide: Callable[[str], bool] = blocks_on_markers
+    tamper: Callable[[dict[str, Any]], None] | None = None
+    limit_after: int | None = None
+    fail_with: Exception | None = None
+    requests: list[httpx.Request] = field(default_factory=list)
+
+    @property
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self._handle)
+
+    def keyed_client(self, api_key: str = FAKE_API_KEY) -> RamenClient:
+        return RamenClient(
+            api_key,
+            base_url="https://api.ramenai.dev",
+            public_keys=TEST_PUBLIC_KEYS,
+            transport=self.transport,
+            require_verified_receipt=True,
+        )
+
+    def trial_client(self) -> TrialComplianceClient:
+        return TrialComplianceClient(
+            base_url="https://api.ramenai.dev", public_keys=TEST_PUBLIC_KEYS, transport=self.transport
+        )
+
+    def client_for(self, config: GateConfig) -> Any:
+        return self.keyed_client() if config.mode == "keyed" else self.trial_client()
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.fail_with is not None:
+            raise self.fail_with
+        trial = request.url.path == "/api/v1/paas/try"
+        trial_count = sum(1 for r in self.requests if r.url.path == "/api/v1/paas/try")
+        if trial and self.limit_after is not None and trial_count > self.limit_after:
+            return httpx.Response(
+                429,
+                headers={"X-Ramen-Trial-Scope": "network", "X-Ramen-Trial-Reset": "1893456000"},
+                json={
+                    "success": False,
+                    "error": {"code": "TRIAL_LIMIT", "message": "Daily trial limit reached"},
+                },
+            )
+        text = json.loads(request.content)["input"]
+        allowed = self.decide(text)
+        receipt_id = f"trial_{uuid.uuid4()}" if trial else str(uuid.uuid4())
+        data: dict[str, Any] = {
+            "allowed": allowed,
+            "policy_ids": ["policy-1"],
+            "executed_at": EXECUTED_AT,
+            "statutory_anchors": [],
+            "total_violations": []
+            if allowed
+            else [{"recovery_instruction": "Use the scratch store instead."}],
+            "results": [],
+            "receipt": signed_receipt(text, allowed=allowed, receipt_id=receipt_id),
+        }
+        if self.tamper is not None:
+            self.tamper(data)
+        headers = {"X-Ramen-Trial-Limit": "10", "X-Ramen-Trial-Remaining": "5"} if trial else {}
+        return httpx.Response(200, json={"success": True, "data": data}, headers=headers)

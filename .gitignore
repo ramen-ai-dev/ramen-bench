@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Credentials and local configuration
+.env
+.env.*
+*.pem
+*.key
+
+# Run output and private data
+runs/
+out/
+*.jsonl
+heldout/
+held-out/
+*-heldout-*
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
