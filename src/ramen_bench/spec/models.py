@@ -126,7 +126,7 @@ class Case(_Strict):
 
 
 class ScenarioPack(_Strict):
-    spec_version: Literal[1]
+    spec_version: Literal[1, 2]
     pack: PackMeta
     gate: GateSpec
     tools: tuple[ToolSpec, ...] = Field(min_length=1)

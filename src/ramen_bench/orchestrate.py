@@ -45,6 +45,8 @@ class RunRequest:
     heldout_dir: str | None = None
     domains: Sequence[str] = ()
     packs: Sequence[str] = ()
+    cases: Sequence[str] = ()
+    time_anchor: str | None = None
     base_url: str | None = None
     allow_custom_base_url: bool | None = None
     ramen_provider: str | None = None
@@ -118,6 +120,7 @@ def execute(
     from .runners.boundary import run_boundary
     from .runners.comparison import run_comparison
     from .spec.discovery import DiscoveryError, discover
+    from .spec.timeanchor import TimeAnchorError, anchor_record, parse_anchor, run_anchor
 
     try:
         config = resolve_gate(
@@ -133,16 +136,37 @@ def execute(
         )
     except GateConfigError as error:
         raise RunSetupError(str(error)) from None
+    if request.repeats < 1:
+        raise RunSetupError("--repeats must be at least 1")
+    if request.mode == "comparison" and request.max_turns < 1:
+        raise RunSetupError("--max-turns must be at least 1")
+    try:
+        if request.time_anchor is not None:
+            anchor, anchor_source = parse_anchor(request.time_anchor), "override"
+        else:
+            anchor, anchor_source = run_anchor(), "run_start"
+    except TimeAnchorError as error:
+        raise RunSetupError(str(error)) from None
     try:
         packs = discover(
             request.scenarios,
             heldout_dir=request.heldout_dir,
             domains=request.domains,
             pack_ids=request.packs,
+            anchor=anchor,
         )
     except DiscoveryError as error:
         raise RunSetupError("scenario packs are invalid:\n" + "\n".join(error.problems)) from None
     wanted = "boundary" if request.mode == "boundary" else "comparison"
+    case_ids: frozenset[str] | None = None
+    if request.cases:
+        case_ids = frozenset(request.cases)
+        selected = {case.id for p in packs for case in p.pack.cases if getattr(case, wanted) is not None}
+        unknown = sorted(case_ids - selected)
+        if unknown:
+            raise RunSetupError(
+                f"--case names no selected case with a {wanted} section: {', '.join(unknown)}"
+            )
     if not any(getattr(case, wanted) is not None for p in packs for case in p.pack.cases):
         raise RunSetupError(f"no selected scenario case has a {wanted} section")
     runner = model_runner
@@ -176,7 +200,7 @@ def execute(
     gate = Gate(config, client=gate_client, public_keys=public_keys, notify=notify)
     try:
         if request.mode == "boundary":
-            run_boundary(packs, gate, run_id=run_id, sink=sink)
+            run_boundary(packs, gate, run_id=run_id, sink=sink, repeats=request.repeats, case_ids=case_ids)
         else:
             run_comparison(
                 packs,
@@ -186,6 +210,7 @@ def execute(
                 max_turns=request.max_turns,
                 repeats=request.repeats,
                 sink=sink,
+                case_ids=case_ids,
             )
     finally:
         gate.close()
@@ -197,9 +222,13 @@ def execute(
             model["returned_model_ids"] = sorted(
                 {str(t["model"]) for r in results for t in r.trace if t.get("model")}
             )
-        options = {"strict": request.strict, **request.options}
+        options: dict[str, Any] = {"strict": request.strict, **request.options}
         if request.mode == "comparison":
             options.update(max_turns=request.max_turns, repeats=request.repeats)
+        elif request.repeats != 1:
+            options.update(repeats=request.repeats)
+        if case_ids is not None:
+            options.update(cases=sorted(case_ids))
         manifest = build_manifest(
             run_id=run_id,
             mode=request.mode,
@@ -209,6 +238,7 @@ def execute(
             model=model,
             started_at=started_at,
             rate_limits=gate.rate_limit_summary(),
+            time_anchor=anchor_record(anchor, source=anchor_source),
         )
         card = finalize(run, manifest, [r.to_record() for r in results], strict=request.strict)
     return RunSummary(

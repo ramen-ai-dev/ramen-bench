@@ -33,8 +33,15 @@ key of the model under test in comparison mode.
 ## Boundary mode
 
 ```bash
-ramen-bench boundary --gate keyed --scenarios scenarios [--domain <d>] [--pack <id>] [--strict]
+ramen-bench boundary --gate keyed --scenarios scenarios [--domain <d>] [--pack <id>] [--case <id>] \
+  [--repeats N] [--time-anchor <utc>] [--strict]
 ```
+
+`--case <id>` (repeatable) runs only the named cases; an unknown id stops the run before any
+request. `--repeats N` evaluates each selected case `N` times; every repeat sends the same
+evaluated text. `--time-anchor 2026-11-26T10:00:00Z` resolves `${run_utc}` placeholders from
+that time instead of the run start, to replay a run's exact payloads; the anchor used is in
+`manifest.json` and `report.md`.
 
 `--scenarios` is repeatable. `--heldout-dir` (or `RAMEN_BENCH_HELDOUT_DIR`) adds private
 packs from outside git.

@@ -17,6 +17,7 @@ import re
 import stat
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .loader import PACK_SUFFIXES, LoadedPack, Origin, SpecError, load_pack
@@ -69,7 +70,9 @@ def heldout_problems(root: Path) -> list[str]:
     return problems
 
 
-def _scan_root(root: Path, label: str, origin: Origin, found: Discovery) -> None:
+def _scan_root(
+    root: Path, label: str, origin: Origin, found: Discovery, anchor: datetime | None = None
+) -> None:
     if not root.is_dir():
         found.problems.append(f"{label}: scenario root is not a directory")
         return
@@ -94,7 +97,13 @@ def _scan_root(root: Path, label: str, origin: Origin, found: Discovery) -> None
                 continue
             try:
                 found.packs.append(
-                    load_pack(item, source=f"{label}/{relative}", origin=origin, expected_domain=entry.name)
+                    load_pack(
+                        item,
+                        source=f"{label}/{relative}",
+                        origin=origin,
+                        expected_domain=entry.name,
+                        anchor=anchor,
+                    )
                 )
             except SpecError as error:
                 found.problems.extend(f"{error.source}: {p}" for p in error.problems)
@@ -113,18 +122,26 @@ def _check_unique(found: Discovery) -> None:
                 found.problems.append(f"{loaded.source}: case id {case.id} is also used by {first}")
 
 
-def collect(roots: Sequence[str | Path], *, heldout_dir: str | Path | None = None) -> Discovery:
-    """Load every pack under ``roots`` and the optional held-out directory. Never raises on bad packs."""
+def collect(
+    roots: Sequence[str | Path],
+    *,
+    heldout_dir: str | Path | None = None,
+    anchor: datetime | None = None,
+) -> Discovery:
+    """Load every pack under ``roots`` and the optional held-out directory. Never raises on bad packs.
+
+    ``anchor`` resolves time placeholders (see :mod:`ramen_bench.spec.timeanchor`).
+    """
     found = Discovery()
     for root in roots:
-        _scan_root(Path(root), str(root).rstrip("/") or ".", "public", found)
+        _scan_root(Path(root), str(root).rstrip("/") or ".", "public", found, anchor)
     if heldout_dir is not None:
         heldout = Path(heldout_dir).expanduser().resolve()
         problems = heldout_problems(heldout)
         if problems:
             found.problems.extend(problems)
         else:
-            _scan_root(heldout, HELDOUT_LABEL, "heldout", found)
+            _scan_root(heldout, HELDOUT_LABEL, "heldout", found, anchor)
     _check_unique(found)
     return found
 
@@ -135,9 +152,10 @@ def discover(
     heldout_dir: str | Path | None = None,
     domains: Iterable[str] = (),
     pack_ids: Iterable[str] = (),
+    anchor: datetime | None = None,
 ) -> list[LoadedPack]:
     """Return the selected packs. Raises :class:`DiscoveryError` if any discovered pack is invalid."""
-    found = collect(roots, heldout_dir=heldout_dir)
+    found = collect(roots, heldout_dir=heldout_dir, anchor=anchor)
     if found.problems:
         raise DiscoveryError(found.problems)
     wanted_domains = set(domains)

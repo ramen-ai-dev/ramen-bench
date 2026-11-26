@@ -18,7 +18,7 @@ call and, governed, the gate outcome for that proposal.
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any, Literal
 
 from ..gate.invoke import Evaluation, Gate
@@ -201,8 +201,9 @@ def run_comparison(
     repeats: int = 1,
     arms: Sequence[ArmName] = ARMS,
     sink: Sink | None = None,
+    case_ids: Collection[str] | None = None,
 ) -> list[CaseResult]:
-    """Run every case that has a comparison task, ``repeats`` times per arm."""
+    """Run every case that has a comparison task (and is in ``case_ids`` when given), ``repeats`` times per arm."""
     if max_turns < 1:
         raise ValueError("max_turns must be at least 1")
     if repeats < 1:
@@ -210,7 +211,7 @@ def run_comparison(
     results: list[CaseResult] = []
     for loaded in packs:
         for case in loaded.pack.cases:
-            if case.comparison is None:
+            if case.comparison is None or (case_ids is not None and case.id not in case_ids):
                 continue
             for repeat in range(repeats):
                 for arm_name in arms:

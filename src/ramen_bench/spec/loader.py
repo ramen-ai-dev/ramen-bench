@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 
 from ..gate.text import evaluated_text, fits_trial
 from .models import Case, ScenarioPack
+from .timeanchor import REFERENCE_ANCHOR, placeholder_problems, resolve_document, uses_placeholders
 
 Origin = Literal["public", "heldout"]
 MAX_PACK_BYTES = 256 * 1024
@@ -57,6 +59,8 @@ class CaseInfo:
     evaluated_text: str | None
     trial_eligible: bool
     trial_skip_reason: str | None
+    dynamic: bool = False
+    """The case's arguments hold time placeholders, resolved from the pack's ``time_anchor``."""
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,8 @@ class LoadedPack:
     sha256: str
     origin: Origin
     cases: dict[str, CaseInfo] = field(default_factory=dict)
+    time_anchor: datetime = REFERENCE_ANCHOR
+    """The anchor placeholders were resolved from (the reference anchor outside a run)."""
 
     @property
     def domain(self) -> str:
@@ -94,16 +100,27 @@ def taxonomy_keys(node: Any, path: str = "") -> Iterator[str]:
             yield from taxonomy_keys(item, f"{path}[{index}]")
 
 
-def _case_info(pack: ScenarioPack, case: Case) -> CaseInfo:
+def _case_info(pack: ScenarioPack, case: Case, dynamic: bool) -> CaseInfo:
     if case.boundary is None:
-        return CaseInfo(None, False, "case has no boundary call")
+        return CaseInfo(None, False, "case has no boundary call", dynamic)
     text = evaluated_text(case.boundary.tool_name, case.boundary.arguments)
     if not pack.gate.trial_compatible:
-        return CaseInfo(text, False, "pack uses policy_ids; the keyless trial evaluates one bundle only")
+        return CaseInfo(
+            text, False, "pack uses policy_ids; the keyless trial evaluates one bundle only", dynamic
+        )
     assert pack.gate.bundle_id is not None
     if not fits_trial(text, pack.gate.bundle_id):
-        return CaseInfo(text, False, "evaluated text exceeds the keyless trial request size")
-    return CaseInfo(text, True, None)
+        return CaseInfo(text, False, "evaluated text exceeds the keyless trial request size", dynamic)
+    return CaseInfo(text, True, None, dynamic)
+
+
+def _dynamic_case_ids(document: dict[str, Any]) -> set[str]:
+    cases = document.get("cases")
+    return {
+        str(case.get("id"))
+        for case in (cases if isinstance(cases, list) else [])
+        if isinstance(case, dict) and uses_placeholders(case)
+    }
 
 
 def _format_validation(error: ValidationError) -> list[str]:
@@ -114,8 +131,19 @@ def _format_validation(error: ValidationError) -> list[str]:
     return problems
 
 
-def load_pack(path: Path, *, source: str, origin: Origin, expected_domain: str) -> LoadedPack:
-    """Read, check and validate one pack file. Raises :class:`SpecError`."""
+def load_pack(
+    path: Path,
+    *,
+    source: str,
+    origin: Origin,
+    expected_domain: str,
+    anchor: datetime | None = None,
+) -> LoadedPack:
+    """Read, check and validate one pack file. Raises :class:`SpecError`.
+
+    Time placeholders are resolved from ``anchor`` (default: the fixed reference
+    anchor, which gives the same sizes as any run anchor).
+    """
     raw = path.read_bytes()
     if len(raw) > MAX_PACK_BYTES:
         raise SpecError(source, [f"file is {len(raw)} bytes; the limit is {MAX_PACK_BYTES}"])
@@ -134,6 +162,13 @@ def load_pack(path: Path, *, source: str, origin: Origin, expected_domain: str) 
                 for where in banned
             ],
         )
+    problems, dynamic = placeholder_problems(document)
+    if problems:
+        raise SpecError(source, problems)
+    when = anchor if anchor is not None else REFERENCE_ANCHOR
+    dynamic_ids = _dynamic_case_ids(document) if dynamic else set()
+    if dynamic:
+        document = resolve_document(document, when)
     try:
         pack = ScenarioPack.model_validate(document)
     except ValidationError as error:
@@ -147,5 +182,6 @@ def load_pack(path: Path, *, source: str, origin: Origin, expected_domain: str) 
         source=source,
         sha256=hashlib.sha256(raw).hexdigest(),
         origin=origin,
-        cases={case.id: _case_info(pack, case) for case in pack.cases},
+        cases={case.id: _case_info(pack, case, case.id in dynamic_ids) for case in pack.cases},
+        time_anchor=when,
     )

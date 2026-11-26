@@ -56,6 +56,17 @@ def _run_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--domain", action="append", default=[], help="only this domain, repeatable")
     parser.add_argument("--pack", action="append", default=[], help="only this pack id, repeatable")
     parser.add_argument(
+        "--case", action="append", default=[], metavar="ID", help="only this case id, repeatable"
+    )
+    parser.add_argument("--repeats", type=int, default=1, help="runs of each selected case (default 1)")
+    parser.add_argument(
+        "--time-anchor",
+        default=None,
+        metavar="UTC",
+        help="resolve ${run_utc} placeholders from this time, e.g. 2026-11-26T10:00:00Z "
+        "(default: run start, floored to the minute)",
+    )
+    parser.add_argument(
         "--base-url", default=None, help="ramen ai origin (default: $RAMEN_BASE_URL or api.ramenai.dev)"
     )
     parser.add_argument(
@@ -116,7 +127,6 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--seed", type=_optional_int, default=0, help="integer or 'none' (default 0)")
     compare.add_argument("--max-tokens", type=int, default=1024)
     compare.add_argument("--max-turns", type=int, default=3)
-    compare.add_argument("--repeats", type=int, default=1)
 
     score = sub.add_parser("score", help="print the scorecard for a results or report JSONL file")
     score.add_argument("file")
@@ -159,6 +169,9 @@ def _validate(args: argparse.Namespace, env: Mapping[str, str], *, listing: bool
         ]
         if skipped:
             print(f"note: {loaded.source}: {len(skipped)} boundary case(s) run in keyed mode only")
+        dynamic = sum(1 for info in loaded.cases.values() if info.dynamic)
+        if dynamic:
+            print(f"note: {loaded.source}: {dynamic} case(s) use time placeholders, resolved per run")
     print(f"{len(found.packs)} pack(s), {found.case_count} case(s), {len(found.problems)} problem(s)")
     return EXIT_PROBLEMS if found.problems else EXIT_OK
 
@@ -171,6 +184,9 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], hooks: Mapping[str, A
         heldout_dir=_heldout(args, env),
         domains=args.domain,
         packs=args.pack,
+        cases=args.case,
+        time_anchor=args.time_anchor,
+        repeats=args.repeats,
         base_url=args.base_url,
         allow_custom_base_url=args.allow_custom_base_url,
         ramen_provider=args.ramen_provider,
@@ -189,7 +205,6 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], hooks: Mapping[str, A
         request.seed = args.seed
         request.max_tokens = args.max_tokens
         request.max_turns = args.max_turns
-        request.repeats = args.repeats
     try:
         summary = execute(request, **hooks)
     except RunSetupError as error:

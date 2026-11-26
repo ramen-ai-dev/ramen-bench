@@ -12,6 +12,7 @@ every request, signature and receipt check.
 | `spec/loader.py` | Read one pack: size cap, YAML, taxonomy-key scan, validation, derived case values |
 | `spec/discovery.py` | Find packs under any root and an opt-in held-out directory; uniqueness checks |
 | `spec/matchers.py` | Match a proposed call against a case target |
+| `spec/timeanchor.py` | `${run_utc±N[smhd]}` placeholders: rules, the per-run anchor, resolution |
 | `gate/config.py` | Resolve `--gate trial\|keyed`, base URL rules and the optional ramen ai inference provider |
 | `gate/clients.py` | Build `RamenClient` or `TrialComplianceClient`; record each evaluated text with its verdict |
 | `gate/invoke.py` | Send one call through `RamenToolNode(shadow_mode=False)` and classify the outcome |

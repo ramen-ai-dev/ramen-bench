@@ -109,6 +109,12 @@ def _retries(limits: Mapping[str, Any] | None) -> list[str]:
     ]
 
 
+def _anchor(anchor: Mapping[str, Any] | None) -> list[str]:
+    if not anchor:
+        return []
+    return [f"| Time anchor | `{anchor['utc']}` ({anchor['source']}) |"]
+
+
 def _setup(manifest: Mapping[str, Any]) -> list[str]:
     gate = manifest["gate"]
     deps = manifest["dependencies"]
@@ -121,6 +127,7 @@ def _setup(manifest: Mapping[str, Any]) -> list[str]:
         f"| Mode | {manifest['mode']} |",
         f"| Gate | {gate['mode']} via `{gate['host']}` |",
         *_retries(manifest.get("gate_rate_limits")),
+        *_anchor(manifest.get("time_anchor")),
         f"| Engine | ramen-bench {manifest['engine']['version']} |",
         f"| ramen-foundry / ramen-ai-core | {deps.get('ramen-foundry')} / {deps.get('ramen-ai-core')} |",
         f"| Python | {manifest['runtime']['python']} |",

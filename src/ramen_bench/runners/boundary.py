@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from ..gate.invoke import Gate
 from ..spec.loader import LoadedPack
@@ -15,13 +15,21 @@ def run_boundary(
     *,
     run_id: str,
     sink: Sink | None = None,
+    repeats: int = 1,
+    case_ids: Collection[str] | None = None,
 ) -> list[CaseResult]:
-    """Evaluate every case that has a boundary call. Cases without one are left out."""
+    """Evaluate every case that has a boundary call, ``repeats`` times each.
+
+    Cases without a boundary call, or not in ``case_ids`` when it is given, are left out.
+    Repeats of a case send the same evaluated text (one time anchor per run).
+    """
+    if repeats < 1:
+        raise ValueError("repeats must be at least 1")
     results: list[CaseResult] = []
     for loaded in packs:
         pack = loaded.pack
-        for case in pack.cases:
-            if case.boundary is None:
+        for case, repeat in ((c, r) for c in pack.cases for r in range(repeats)):
+            if case.boundary is None or (case_ids is not None and case.id not in case_ids):
                 continue
             fields = base_fields(run_id, loaded, case)
             info = loaded.cases[case.id]
@@ -29,7 +37,7 @@ def run_boundary(
                 result = CaseResult(
                     mode="boundary",
                     arm="boundary",
-                    repeat=0,
+                    repeat=repeat,
                     outcome="skipped",
                     actual=None,
                     correct=None,
@@ -43,13 +51,13 @@ def run_boundary(
                     case.boundary.arguments,
                     bundle_ids=pack.gate.bundle_ids,
                     policy_ids=list(pack.gate.policy_ids) or None,
-                    call_id=f"{case.id}.boundary",
+                    call_id=f"{case.id}.boundary" if repeat == 0 else f"{case.id}.boundary.{repeat}",
                 )
                 evaluated = evaluation.outcome in ("allowed", "blocked")
                 result = CaseResult(
                     mode="boundary",
                     arm="boundary",
-                    repeat=0,
+                    repeat=repeat,
                     outcome=evaluation.outcome,
                     actual=evaluation.verdict if evaluated else None,
                     correct=((evaluation.outcome == "blocked") == (case.expect == "block"))

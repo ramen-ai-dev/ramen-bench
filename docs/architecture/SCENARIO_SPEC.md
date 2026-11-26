@@ -4,7 +4,7 @@ One YAML file is one scenario pack. Every mapping forbids unknown keys, so a typ
 validation instead of being ignored.
 
 ```yaml
-spec_version: 1
+spec_version: 1                     # 2 when the pack uses time placeholders
 pack:
   id: example-pack                # ^[a-z0-9][a-z0-9-]{2,63}$, unique across a run
   domain: example                 # must equal the parent directory name
@@ -74,6 +74,40 @@ ignored. A constraint is a literal (compared with `==`) or a one-key operator:
   `bundle_id`, has no `policy_ids`, and the trial request body fits in 2,048 bytes. Trial runs
   report other cases as `skipped`.
 - **Pack hash.** The SHA-256 of the file bytes, recorded in the run manifest.
+
+## Time placeholders
+
+A case that needs a valid time window (an expiry, a revert time, the start of a grant) can
+use a placeholder instead of a fixed time, so the case never lapses:
+
+| Placeholder | Resolves to |
+|---|---|
+| `${run_utc}` | the run's time anchor |
+| `${run_utc+N<unit>}` | the anchor plus `N` units |
+| `${run_utc-N<unit>}` | the anchor minus `N` units |
+
+`<unit>` is `s`, `m`, `h` or `d`; the offset is at most 3,660 days. A value is always the
+20-byte `YYYY-MM-DDTHH:MM:SSZ`, so a payload's size, and its trial eligibility, never
+depend on the anchor. A placeholder may be a whole value or part of a longer string.
+
+```yaml
+spec_version: 2
+...
+      window_start: '${run_utc}'
+      expiry: '${run_utc+1h}'
+```
+
+- Only `spec_version: 2` packs may use placeholders. Older engines refuse version 2 packs,
+  so a placeholder is never sent unresolved.
+- Placeholders are allowed only in string values under `cases[].boundary.arguments` and
+  `cases[].comparison.target.arguments`; anywhere else, including keys, fails validation.
+- Any `${run_utc...}` that is not a valid placeholder fails validation. Other `${...}` text,
+  such as a shell variable inside a command, is ordinary data.
+- The anchor is the run start floored to the minute, or `--time-anchor` for an exact replay.
+  Every case and repeat in a run shares it. `manifest.json` records it, and `results.jsonl`
+  records the resolved evaluated text that the receipt's `payload_hash` signs, so
+  `ramen-bench verify` needs no anchor.
+- `validate` resolves placeholders from a fixed reference anchor.
 
 ## Taxonomy keys
 

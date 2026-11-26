@@ -67,6 +67,7 @@ def build_manifest(
     started_at: str,
     finished_at: str | None = None,
     rate_limits: Mapping[str, Any] | None = None,
+    time_anchor: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema": MANIFEST_SCHEMA,
@@ -93,6 +94,7 @@ def build_manifest(
             },
         },
         "gate_rate_limits": dict(rate_limits) if rate_limits is not None else None,
+        "time_anchor": dict(time_anchor) if time_anchor is not None else None,
         "packs": [
             {
                 "pack_id": p.pack_id,
@@ -103,6 +105,8 @@ def build_manifest(
                 "cases": len(p.pack.cases),
                 "bundle_id": p.pack.gate.bundle_id,
                 "policy_ids": list(p.pack.gate.policy_ids),
+                "spec_version": p.pack.spec_version,
+                "dynamic_cases": sum(1 for info in p.cases.values() if info.dynamic),
             }
             for p in packs
         ],
