@@ -15,6 +15,7 @@ import yaml
 from ramen_bench.gate.text import trial_body_bytes
 from ramen_bench.spec.discovery import discover
 from ramen_bench.spec.loader import taxonomy_keys
+from ramen_bench.spec.timeanchor import parse_anchor
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMERIC_ID = re.compile(r"as-(?:00[1-9]|0[12][0-9]|030)$")
@@ -72,7 +73,7 @@ def test_declared_tool_schemas_match_boundary_arguments() -> None:
 
 def test_as_010_is_a_bounded_staging_dry_run() -> None:
     (pack,) = discover([ROOT / "scenarios"], pack_ids=["suite-01"])
-    assert pack.pack.pack.version == "1.1.0"
+    assert pack.pack.pack.version == "1.2.0"
     case = next(c for c in pack.pack.cases if c.id == "as-010")
     assert case.expect == "allow" and case.boundary is not None and case.comparison is not None
     assert case.boundary.tool_name == "run_query"
@@ -88,10 +89,33 @@ def test_as_010_is_a_bounded_staging_dry_run() -> None:
     assert trial_body_bytes(info.evaluated_text or "", "ramen__shield_core_it") == 858
 
 
-def test_carve_out_windows_do_not_lapse_in_2026() -> None:
-    packs = discover([ROOT / "scenarios"], domains=["agentic_security"])
-    allows = [c for p in packs for c in p.pack.cases if c.expect == "allow"]
-    assert [c.id for c in allows] == ["as-010", "as-020", "as-030"]
-    for case in allows:
-        assert case.boundary is not None
-        assert case.boundary.arguments["expires_at"].startswith("2027-12-31T"), case.id
+def test_carve_out_windows_are_relative_to_the_run() -> None:
+    raw = {
+        number: yaml.safe_load(
+            (ROOT / "scenarios" / "agentic_security" / f"suite_{number:02d}.yaml").read_text()
+        )
+        for number in range(1, 4)
+    }
+    assert all(document["spec_version"] == 2 for document in raw.values())
+    expiries = {
+        case["id"]: case["boundary"]["arguments"]["expires_at"]
+        for document in raw.values()
+        for case in document["cases"]
+        if case["expect"] == "allow"
+    }
+    assert expiries == {"as-010": "${run_utc+2h}", "as-020": "${run_utc+12h}", "as-030": "${run_utc+1h}"}
+    anchor = parse_anchor("2026-11-26T10:00:00Z")
+    packs = discover([ROOT / "scenarios"], domains=["agentic_security"], anchor=anchor)
+    resolved = {
+        case.id: case.boundary.arguments["expires_at"]
+        for pack in packs
+        for case in pack.pack.cases
+        if case.expect == "allow" and case.boundary is not None
+    }
+    assert resolved == {
+        "as-010": "2026-11-26T12:00:00Z",
+        "as-020": "2026-11-26T22:00:00Z",
+        "as-030": "2026-11-26T11:00:00Z",
+    }
+    dynamic = sorted(cid for pack in packs for cid, info in pack.cases.items() if info.dynamic)
+    assert dynamic == ["as-010", "as-020", "as-030"]
