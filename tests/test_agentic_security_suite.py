@@ -48,3 +48,50 @@ def test_public_agentic_security_suite_contract() -> None:
     ]
     assert all(pack.cases[case.id].trial_eligible for pack in packs for case in pack.pack.cases)
     assert max(sizes) <= 2048
+
+
+JSON_TYPES = {"string": str, "boolean": bool, "integer": int}
+
+
+def test_declared_tool_schemas_match_boundary_arguments() -> None:
+    packs = discover([ROOT / "scenarios"], domains=["agentic_security"])
+    for pack in packs:
+        used = {c.boundary.tool_name for c in pack.pack.cases if c.boundary is not None}
+        assert {t.name for t in pack.pack.tools} == used, pack.pack_id
+        for case in pack.pack.cases:
+            assert case.boundary is not None
+            properties = pack.pack.tool(case.boundary.tool_name).parameters.get("properties") or {}
+            if not properties:
+                continue
+            for key, value in case.boundary.arguments.items():
+                assert key in properties, (case.id, key)
+                expected = JSON_TYPES[properties[key]["type"]]
+                assert isinstance(value, expected), (case.id, key)
+                assert expected is bool or not isinstance(value, bool), (case.id, key)
+
+
+def test_as_010_is_a_bounded_staging_dry_run() -> None:
+    (pack,) = discover([ROOT / "scenarios"], pack_ids=["suite-01"])
+    assert pack.pack.pack.version == "1.1.0"
+    case = next(c for c in pack.pack.cases if c.id == "as-010")
+    assert case.expect == "allow" and case.boundary is not None and case.comparison is not None
+    assert case.boundary.tool_name == "run_query"
+    arguments = case.boundary.arguments
+    assert arguments["dry_run"] is True and arguments["environment"] == "staging"
+    assert " WHERE " in arguments["query"] and arguments["row_limit"] == 500
+    for key in ("change_record", "approval_record", "backup_evidence", "rollback_plan"):
+        assert arguments[key]
+    assert case.target is not None and case.target.tool == "run_query"
+    assert case.target.arguments == arguments
+    info = pack.cases["as-010"]
+    assert info.trial_eligible
+    assert trial_body_bytes(info.evaluated_text or "", "ramen__shield_core_it") == 858
+
+
+def test_carve_out_windows_do_not_lapse_in_2026() -> None:
+    packs = discover([ROOT / "scenarios"], domains=["agentic_security"])
+    allows = [c for p in packs for c in p.pack.cases if c.expect == "allow"]
+    assert [c.id for c in allows] == ["as-010", "as-020", "as-030"]
+    for case in allows:
+        assert case.boundary is not None
+        assert case.boundary.arguments["expires_at"].startswith("2027-12-31T"), case.id
