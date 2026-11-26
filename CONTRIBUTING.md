@@ -3,6 +3,8 @@
 ramen bench is a domain-agnostic engine plus scenario packs. This file covers the rules every
 pull request follows.
 
+Authoring a new domain of packs: see [docs/AUTHORING_GUIDE.md](docs/AUTHORING_GUIDE.md).
+
 ## Ground rules
 
 1. **The engine names no domain.** Code under `src/ramen_bench/` never hardcodes a domain,

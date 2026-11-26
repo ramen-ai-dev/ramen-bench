@@ -68,6 +68,7 @@ def build_manifest(
     finished_at: str | None = None,
     rate_limits: Mapping[str, Any] | None = None,
     time_anchor: Mapping[str, Any] | None = None,
+    boundary_misses: int = 0,
 ) -> dict[str, Any]:
     return {
         "schema": MANIFEST_SCHEMA,
@@ -95,6 +96,7 @@ def build_manifest(
         },
         "gate_rate_limits": dict(rate_limits) if rate_limits is not None else None,
         "time_anchor": dict(time_anchor) if time_anchor is not None else None,
+        "boundary_misses": boundary_misses,
         "packs": [
             {
                 "pack_id": p.pack_id,
