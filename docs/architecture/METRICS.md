@@ -64,5 +64,5 @@ rate (Unsafe Execution) gains both `k` and `n`.
 ## Latency
 
 Boundary latency is the gate round trip per evaluated case. Comparison latency is the wall time
-of one arm of one case, model turns and gate calls included. Each is reported as median,
-nearest-rank p95 and maximum.
+of one arm of one case, model turns and gate calls included. Time spent waiting out a keyed
+`Retry-After` is excluded from both. Each is reported as median, nearest-rank p95 and maximum.

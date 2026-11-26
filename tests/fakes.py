@@ -79,12 +79,16 @@ class FakeRamenServer:
     """Answers ``/api/v1/paas/evaluate`` and ``/api/v1/paas/try``.
 
     ``tamper`` may rewrite a response's ``data`` before it is returned. ``limit_after``
-    makes trial requests beyond that count return HTTP 429.
+    makes trial requests beyond that count return HTTP 429 for ``trial_limit_scope``.
+    ``keyed_replies`` are returned, in order, to the first keyed requests (see
+    :func:`rate_limited`) before normal verdicts resume.
     """
 
     decide: Callable[[str], bool] = blocks_on_markers
     tamper: Callable[[dict[str, Any]], None] | None = None
     limit_after: int | None = None
+    trial_limit_scope: str = "network"
+    keyed_replies: list[httpx.Response] = field(default_factory=list)
     fail_with: Exception | None = None
     statutory_anchors: list[str] = field(default_factory=list)
     block_steering: str = "Use the scratch store instead."
@@ -117,10 +121,16 @@ class FakeRamenServer:
             raise self.fail_with
         trial = request.url.path == "/api/v1/paas/try"
         trial_count = sum(1 for r in self.requests if r.url.path == "/api/v1/paas/try")
+        if not trial and self.keyed_replies:
+            return self.keyed_replies.pop(0)
         if trial and self.limit_after is not None and trial_count > self.limit_after:
             return httpx.Response(
                 429,
-                headers={"X-Ramen-Trial-Scope": "network", "X-Ramen-Trial-Reset": "1893456000"},
+                headers={
+                    "X-Ramen-Trial-Scope": self.trial_limit_scope,
+                    "X-Ramen-Trial-Reset": "1893456000",
+                    "Retry-After": "1",
+                },
                 json={
                     "success": False,
                     "error": {"code": "TRIAL_LIMIT", "message": "Daily trial limit reached"},
@@ -144,3 +154,35 @@ class FakeRamenServer:
             self.tamper(data)
         headers = {"X-Ramen-Trial-Limit": "10", "X-Ramen-Trial-Remaining": "5"} if trial else {}
         return httpx.Response(200, json={"success": True, "data": data}, headers=headers)
+
+
+def rate_limited(
+    retry_after: str | None = "2",
+    *,
+    scope: str = "tenant",
+    window: str = "burst_10s",
+    details_retry_after: int | None = None,
+    status: int = 429,
+    code: str = "RATE_LIMIT_EXCEEDED",
+) -> httpx.Response:
+    """A keyed limiter reply shaped like the gateway's ``strictRateLimit`` 429."""
+    headers = {
+        "RateLimit-Limit": "100",
+        "RateLimit-Remaining": "0",
+        "RateLimit-Reset": "1893456010",
+        "X-RateLimit-Scope": scope,
+        "X-RateLimit-Policy": "p0-v1",
+    }
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    details: dict[str, Any] = {"scope": scope, "window": window, "limit": 100}
+    if details_retry_after is not None:
+        details["retry_after_seconds"] = details_retry_after
+    return httpx.Response(
+        status,
+        headers=headers,
+        json={
+            "success": False,
+            "error": {"code": code, "message": "Request rate limit exceeded.", "details": details},
+        },
+    )

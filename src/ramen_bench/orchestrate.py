@@ -7,6 +7,7 @@ functions, so ``ramen-bench --help`` and ``validate`` stay fast.
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +49,8 @@ class RunRequest:
     allow_custom_base_url: bool | None = None
     ramen_provider: str | None = None
     min_interval_s: float | None = None
+    max_429_retries: int | None = None
+    max_retry_wait_s: float | None = None
     timeout_s: float = 30.0
     out: str = "runs"
     strict: bool = False
@@ -68,6 +71,7 @@ class RunSummary:
     results: int
     limit_reached: bool
     scorecard: dict[str, Any]
+    gate_mode: str = "keyed"
 
 
 def finalize(
@@ -102,6 +106,7 @@ def execute(
     model_runner: Any = None,
     public_keys: Mapping[str, str] | None = None,
     echo: Any = print,
+    warn: Any = None,
 ) -> RunSummary:
     """Run boundary or comparison mode. Raises :class:`RunSetupError` before any request on bad input."""
     from .gate.config import GateConfigError, resolve_gate
@@ -123,6 +128,8 @@ def execute(
             ramen_provider=request.ramen_provider,
             timeout_s=request.timeout_s,
             min_interval_s=request.min_interval_s,
+            max_429_retries=request.max_429_retries,
+            max_retry_wait_s=request.max_retry_wait_s,
         )
     except GateConfigError as error:
         raise RunSetupError(str(error)) from None
@@ -165,7 +172,8 @@ def execute(
         arm = "" if result.arm == "boundary" else f" [{result.arm}]"
         echo(f"{result.pack_id}/{result.case_id}{arm}: {result.outcome}")
 
-    gate = Gate(config, client=gate_client, public_keys=public_keys)
+    notify = warn if warn is not None else (lambda line: print(line, file=sys.stderr))
+    gate = Gate(config, client=gate_client, public_keys=public_keys, notify=notify)
     try:
         if request.mode == "boundary":
             run_boundary(packs, gate, run_id=run_id, sink=sink)
@@ -200,8 +208,13 @@ def execute(
             options=options,
             model=model,
             started_at=started_at,
+            rate_limits=gate.rate_limit_summary(),
         )
         card = finalize(run, manifest, [r.to_record() for r in results], strict=request.strict)
     return RunSummary(
-        run_dir=run.path, results=len(results), limit_reached=gate.limit_reached, scorecard=card
+        run_dir=run.path,
+        results=len(results),
+        limit_reached=gate.limit_reached,
+        scorecard=card,
+        gate_mode=config.mode,
     )

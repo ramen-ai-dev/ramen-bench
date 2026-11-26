@@ -39,6 +39,15 @@ ramen-bench boundary --gate keyed --scenarios scenarios [--domain <d>] [--pack <
 `--scenarios` is repeatable. `--heldout-dir` (or `RAMEN_BENCH_HELDOUT_DIR`) adds private
 packs from outside git.
 
+## Keyed rate limits
+
+In keyed mode, an HTTP 429 with a `Retry-After` of at most `--max-retry-wait` seconds
+(default 60) is retried after that wait, up to `--max-429-retries` times per call (default 3).
+Each wait prints a line to stderr and is recorded in `results.jsonl` and `manifest.json`.
+A longer or missing `Retry-After`, or a fourth `429` for the same call, stops the run with
+exit code 3. `--max-429-retries 0` turns retries off. The keyless trial never retries, and
+either flag with `--gate trial` is a configuration error.
+
 ## Comparison mode
 
 ```bash
@@ -81,7 +90,7 @@ ramen-bench report runs/<run_id> [--strict]                # rebuild report file
 | 0 | Run finished, or validation and verification passed |
 | 1 | Validation or verification found problems |
 | 2 | Configuration error; no request was made |
-| 3 | The keyless trial allowance ran out; the run is partial |
+| 3 | The keyless trial allowance ran out, or a keyed rate limit was not retried; the run is partial |
 
 ## Live checks
 

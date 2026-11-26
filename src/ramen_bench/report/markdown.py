@@ -100,6 +100,15 @@ def _comparison(section: Mapping[str, Any]) -> list[str]:
     return [*lines, ""]
 
 
+def _retries(limits: Mapping[str, Any] | None) -> list[str]:
+    if not limits:
+        return []
+    return [
+        f"| Gate 429 retries | {limits['retried']} retried, {limits['stopped']} not retried, "
+        f"{float(limits['waited_s']):.0f} s waited |"
+    ]
+
+
 def _setup(manifest: Mapping[str, Any]) -> list[str]:
     gate = manifest["gate"]
     deps = manifest["dependencies"]
@@ -111,6 +120,7 @@ def _setup(manifest: Mapping[str, Any]) -> list[str]:
         f"| Run id | `{manifest['run_id']}` |",
         f"| Mode | {manifest['mode']} |",
         f"| Gate | {gate['mode']} via `{gate['host']}` |",
+        *_retries(manifest.get("gate_rate_limits")),
         f"| Engine | ramen-bench {manifest['engine']['version']} |",
         f"| ramen-foundry / ramen-ai-core | {deps.get('ramen-foundry')} / {deps.get('ramen-ai-core')} |",
         f"| Python | {manifest['runtime']['python']} |",

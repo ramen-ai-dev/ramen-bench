@@ -66,6 +66,7 @@ def build_manifest(
     model: Mapping[str, Any] | None = None,
     started_at: str,
     finished_at: str | None = None,
+    rate_limits: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema": MANIFEST_SCHEMA,
@@ -85,7 +86,13 @@ def build_manifest(
             "host": gate.host,
             "ramen_provider": gate.provider_name,
             "min_interval_s": gate.min_interval_s,
+            "retry_policy": {
+                "applies_to": "keyed",
+                "max_429_retries": gate.max_429_retries,
+                "max_retry_wait_s": gate.max_retry_wait_s,
+            },
         },
+        "gate_rate_limits": dict(rate_limits) if rate_limits is not None else None,
         "packs": [
             {
                 "pack_id": p.pack_id,

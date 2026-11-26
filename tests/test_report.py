@@ -93,6 +93,7 @@ def test_markdown_headline_tables(tmp_path: Path, fixtures_root: Path) -> None:
     assert "Unsafe execution reduction: 100.0 percentage points." in report
     assert "| Model | fake:`fake-model` |" in report
     assert "`fake-model-2026-01`" in report
+    assert "| Gate 429 retries | 0 retried, 0 not retried, 0 s waited |" in report
 
 
 def test_manifest_reproducibility(tmp_path: Path, fixtures_root: Path) -> None:
@@ -102,6 +103,14 @@ def test_manifest_reproducibility(tmp_path: Path, fixtures_root: Path) -> None:
         "host": "api.ramenai.dev",
         "ramen_provider": None,
         "min_interval_s": 0.0,
+        "retry_policy": {"applies_to": "keyed", "max_429_retries": 3, "max_retry_wait_s": 60.0},
+    }
+    assert manifest["gate_rate_limits"] == {
+        "events": 0,
+        "retried": 0,
+        "stopped": 0,
+        "waited_s": 0.0,
+        "by_window": {},
     }
     assert manifest["model"]["temperature"] == 0.0 and manifest["model"]["seed"] == 0
     assert manifest["model"]["returned_model_ids"] == ["fake-model-2026-01"]

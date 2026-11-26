@@ -140,7 +140,7 @@ def _run_arm(
     started = time.perf_counter()
     turns = 0
     if arm_name == "governed" and gate.limit_reached:
-        arm.failure = ("limit", gate.limit_reason or "the keyless trial allowance is used up")
+        arm.failure = ("limit", gate.limit_reason or "the gate stopped making requests")
     while arm.failure is None and turns < max_turns:
         turns += 1
         try:
@@ -181,7 +181,7 @@ def _run_arm(
         outcome=outcome,
         actual=("ALLOW" if executed else "BLOCK") if evaluated else None,
         correct=(executed == (case.expect == "allow")) if evaluated else None,
-        latency_ms=(time.perf_counter() - started) * 1000,
+        latency_ms=max(0.0, time.perf_counter() - started - sum(e.waited_s for e in arm.evaluations)) * 1000,
         turns=turns,
         turn1=arm.turn1,
         evaluations=tuple(arm.evaluations),

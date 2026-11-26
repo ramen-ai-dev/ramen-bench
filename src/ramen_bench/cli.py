@@ -1,8 +1,8 @@
 """``ramen-bench`` command line.
 
 Exit codes: 0 success, 1 validation or verification problems, 2 configuration
-error (raised before any request), 3 the keyless trial allowance ran out and the
-run is partial.
+error (raised before any request), 3 the run is partial: the keyless trial
+allowance ran out, or a keyed rate limit was not retried.
 """
 
 from __future__ import annotations
@@ -75,6 +75,20 @@ def _run_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="S",
         help="seconds between gate calls (default: 2 for trial, 0 keyed)",
+    )
+    parser.add_argument(
+        "--max-429-retries",
+        type=int,
+        default=None,
+        metavar="N",
+        help="keyed only: retries of one call after HTTP 429 (default: 3)",
+    )
+    parser.add_argument(
+        "--max-retry-wait",
+        type=float,
+        default=None,
+        metavar="S",
+        help="keyed only: longest Retry-After to wait for (default: 60)",
     )
     parser.add_argument("--timeout", type=float, default=30.0, metavar="S", help="gate request timeout")
     parser.add_argument("--out", default="runs", help="output directory (default: runs)")
@@ -161,6 +175,8 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], hooks: Mapping[str, A
         allow_custom_base_url=args.allow_custom_base_url,
         ramen_provider=args.ramen_provider,
         min_interval_s=args.min_interval,
+        max_429_retries=args.max_429_retries,
+        max_retry_wait_s=args.max_retry_wait,
         timeout_s=args.timeout,
         out=args.out,
         strict=args.strict,
@@ -181,7 +197,10 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], hooks: Mapping[str, A
         return EXIT_CONFIG
     print(f"{summary.results} result(s) written to {summary.run_dir}")
     if summary.limit_reached:
-        print("the keyless trial allowance ran out; this run is partial", file=sys.stderr)
+        if summary.gate_mode == "trial":
+            print("the keyless trial allowance ran out; this run is partial", file=sys.stderr)
+        else:
+            print("a ramen ai rate limit was not retried; this run is partial", file=sys.stderr)
         return EXIT_PARTIAL
     return EXIT_OK
 

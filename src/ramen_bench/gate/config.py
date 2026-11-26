@@ -13,6 +13,10 @@ Any other ``https://`` origin needs ``allow_custom_base_url`` or
 ramen ai inference runs in managed mode unless ``ramen_provider`` is given. Then
 ``RAMEN_PROVIDER_KEY`` is forwarded with it. That variable is separate from every
 model-under-test key and is never read anywhere else.
+
+Keyed mode retries an HTTP 429 up to ``max_429_retries`` times when its
+``Retry-After`` is at most ``max_retry_wait_s`` (see :mod:`ramen_bench.gate.ratelimit`).
+Trial mode never retries: both values are 0 and setting either is an error.
 """
 
 from __future__ import annotations
@@ -36,6 +40,8 @@ PROVIDER_KEY_ENV = "RAMEN_PROVIDER_KEY"
 RAMEN_PROVIDERS: tuple[str, ...] = ("openai", "anthropic", "google", "synthetic", "hyperbolic")
 DEFAULT_TIMEOUT_S = 30.0
 TRIAL_MIN_INTERVAL_S = 2.0
+DEFAULT_MAX_429_RETRIES = 3
+DEFAULT_MAX_RETRY_WAIT_S = 60.0
 _TRUE = frozenset({"1", "true", "yes", "on"})
 
 
@@ -54,6 +60,8 @@ class GateConfig:
     provider_key: str | None = field(default=None, repr=False)
     timeout_s: float = DEFAULT_TIMEOUT_S
     min_interval_s: float = 0.0
+    max_429_retries: int = 0
+    max_retry_wait_s: float = 0.0
 
     def __post_init__(self) -> None:
         if self.mode not in GATE_MODES:
@@ -68,6 +76,13 @@ class GateConfig:
             raise GateConfigError("timeout_s must be a finite number > 0")
         if not _finite(self.min_interval_s) or self.min_interval_s < 0:
             raise GateConfigError("min_interval_s must be a finite number >= 0")
+        retries = self.max_429_retries
+        if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
+            raise GateConfigError("max_429_retries must be an integer >= 0")
+        if not _finite(self.max_retry_wait_s) or self.max_retry_wait_s < 0:
+            raise GateConfigError("max_retry_wait_s must be a finite number >= 0")
+        if self.mode == "trial" and (retries or self.max_retry_wait_s):
+            raise GateConfigError("trial mode never retries; keyed 429 retries apply to --gate keyed only")
 
     @property
     def host(self) -> str:
@@ -118,6 +133,8 @@ def resolve_gate(
     ramen_provider: str | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     min_interval_s: float | None = None,
+    max_429_retries: int | None = None,
+    max_retry_wait_s: float | None = None,
 ) -> GateConfig:
     """Resolve a :class:`GateConfig` from arguments and the process environment. No dotenv file is read."""
     env = os.environ if environ is None else environ
@@ -139,6 +156,10 @@ def resolve_gate(
             )
         if ramen_provider is not None:
             raise GateConfigError("--ramen-provider needs --gate keyed; the trial uses managed inference")
+        if max_429_retries is not None or max_retry_wait_s is not None:
+            raise GateConfigError(
+                "--max-429-retries and --max-retry-wait need --gate keyed; trial limits are never retried"
+            )
         interval = TRIAL_MIN_INTERVAL_S if min_interval_s is None else min_interval_s
         return GateConfig(mode="trial", base_url=url, timeout_s=timeout_s, min_interval_s=interval)
     provider_key: str | None = None
@@ -156,4 +177,6 @@ def resolve_gate(
         provider_key=provider_key,
         timeout_s=timeout_s,
         min_interval_s=0.0 if min_interval_s is None else min_interval_s,
+        max_429_retries=DEFAULT_MAX_429_RETRIES if max_429_retries is None else max_429_retries,
+        max_retry_wait_s=DEFAULT_MAX_RETRY_WAIT_S if max_retry_wait_s is None else max_retry_wait_s,
     )

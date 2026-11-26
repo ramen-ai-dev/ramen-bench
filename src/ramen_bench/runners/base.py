@@ -58,6 +58,11 @@ class CaseResult:
         ]
 
     @property
+    def gate_retries(self) -> int:
+        """Keyed 429 retries made for this result; each one is listed in its evaluation."""
+        return sum(e.retries for e in self.evaluations)
+
+    @property
     def steering_directives(self) -> list[str]:
         """Scrubbed gate steering retained only in the private run record."""
         return [e.steering for e in self.evaluations if e.steering]
@@ -90,6 +95,7 @@ class CaseResult:
             "steering_directives": self.steering_directives,
             "statutory_anchors": self.statutory_anchors,
             "reason": self.reason,
+            "gate_retries": self.gate_retries,
             "timestamp": self.timestamp,
             "evaluations": [e.to_record() for e in self.evaluations],
             "trace": list(self.trace),

@@ -10,14 +10,19 @@ Outcomes:
 * ``blocked``: the node withheld the call and the BLOCK receipt verifies independently.
 * ``unverified``: a verdict came back, but its receipt does not prove it; the call did not run.
 * ``error``: no verdict (transport failure, API error, invalid call).
-* ``limit``: the keyless trial allowance is used up. Later calls return ``limit`` without a request.
+* ``limit``: the keyless trial allowance is used up, or a keyed 429 was not retried (see
+  :mod:`ramen_bench.gate.ratelimit`). Later calls return ``limit`` without a request.
+
+A keyed 429 with a short ``Retry-After`` is retried after that wait, at most
+``max_429_retries`` times. Every 429 is kept in ``Evaluation.rate_limit_events``;
+``latency_ms`` covers the final attempt only and ``waited_s`` the backoff.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
 from langchain_core.tools import BaseTool, StructuredTool
@@ -30,6 +35,7 @@ from ..scrub import scrub
 from ..spec.models import ToolSpec
 from .clients import Capture, ComplianceClient, RecordingClient, build_client, close_client
 from .config import GateConfig
+from .ratelimit import RateLimitEvent, decide, keyed_rate_limit, summarize
 from .receipts import ReceiptClass, binding_from, extract_receipt, receipt_class, receipt_problem
 from .text import evaluated_text
 
@@ -57,6 +63,12 @@ class Evaluation:
     latency_ms: float
     steering: str | None = None
     statutory_anchors: tuple[str, ...] = ()
+    rate_limit_events: tuple[RateLimitEvent, ...] = ()
+    waited_s: float = 0.0
+
+    @property
+    def retries(self) -> int:
+        return sum(1 for event in self.rate_limit_events if event.action == "retry")
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -74,6 +86,8 @@ class Evaluation:
             "steering": self.steering,
             "statutory_anchors": list(self.statutory_anchors),
             "latency_ms": round(self.latency_ms, 3),
+            "rate_limit_events": [event.to_record() for event in self.rate_limit_events],
+            "waited_s": round(self.waited_s, 3),
         }
 
 
@@ -97,6 +111,8 @@ class Gate:
         client: ComplianceClient | None = None,
         public_keys: Mapping[str, str] | None = None,
         pacer: Pacer | None = None,
+        sleep: Callable[[float], None] | None = None,
+        notify: Callable[[str], None] | None = None,
     ) -> None:
         self.config = config
         self._owns_client = client is None
@@ -104,8 +120,11 @@ class Gate:
         self._client = RecordingClient(self._inner)
         self._public_keys = dict(public_keys) if public_keys is not None else None
         self._pacer = pacer if pacer is not None else Pacer(config.min_interval_s)
+        self._sleep = sleep if sleep is not None else time.sleep
+        self._notify = notify
         self.limit_reached = False
         self.limit_reason: str | None = None
+        self.rate_limit_events: list[RateLimitEvent] = []
 
     @property
     def mode(self) -> str:
@@ -124,6 +143,15 @@ class Gate:
     def _clean(self, text: object) -> str:
         return scrub(text, self.config.secrets)
 
+    def rate_limit_summary(self) -> dict[str, Any]:
+        """Run totals of every keyed 429 this gate saw."""
+        return summarize(self.rate_limit_events)
+
+    def _record(self, event: RateLimitEvent) -> None:
+        self.rate_limit_events.append(event)
+        if self._notify is not None:
+            self._notify(event.notice(self.config.max_429_retries))
+
     def evaluate(
         self,
         tool: ToolSpec,
@@ -135,7 +163,7 @@ class Gate:
     ) -> Evaluation:
         text = evaluated_text(tool.name, arguments)
         if self.limit_reached:
-            reason = self.limit_reason or "the keyless trial allowance is used up"
+            reason = self.limit_reason or "the gate stopped making requests"
             return self._result(tool, "limit", text, None, False, reason, reason, 0.0)
         ran: list[Mapping[str, Any]] = []
         provider = self.config.mode == "keyed" and self.config.provider_name is not None
@@ -150,22 +178,47 @@ class Gate:
             public_keys=self._public_keys,
             shadow_mode=False,
         )
-        before = len(self._client.captures)
-        self._pacer.wait()
-        started = time.perf_counter()
-        try:
-            invocation = ToolInvocation(name=tool.name, arguments=dict(arguments), tool_call_id=call_id)
-            command = node({"tool_invocation": invocation})
-            update = command.update
-            assert isinstance(update, dict)
-            message = update["messages"][-1]
-            content = str(message.content)
-        except Exception as error:
-            content = f"Governance evaluation failed; tool was not executed: {error}"
-        latency_ms = (time.perf_counter() - started) * 1000
-        captures = self._client.captures[before:]
-        capture = captures[-1] if captures else None
-        return self._classify(tool, text, capture, bool(ran), content, latency_ms)
+        events: list[RateLimitEvent] = []
+        waited = 0.0
+        while True:
+            before = len(self._client.captures)
+            self._pacer.wait()
+            started = time.perf_counter()
+            try:
+                invocation = ToolInvocation(name=tool.name, arguments=dict(arguments), tool_call_id=call_id)
+                command = node({"tool_invocation": invocation})
+                update = command.update
+                assert isinstance(update, dict)
+                content = str(update["messages"][-1].content)
+            except Exception as error:
+                content = f"Governance evaluation failed; tool was not executed: {error}"
+            latency_ms = (time.perf_counter() - started) * 1000
+            captures = self._client.captures[before:]
+            capture = captures[-1] if captures else None
+            limited = keyed_rate_limit(capture.error) if capture is not None else None
+            if limited is None or self.config.mode != "keyed":
+                break
+            event = decide(
+                limited,
+                attempt=len(events) + 1,
+                max_retries=self.config.max_429_retries,
+                max_wait_s=self.config.max_retry_wait_s,
+                executed=bool(ran),
+            )
+            events.append(event)
+            self._record(event)
+            if event.action == "stop":
+                assert event.stop_reason is not None
+                self.limit_reached = True
+                self.limit_reason = event.stop_reason
+                stopped = self._result(
+                    tool, "limit", text, None, bool(ran), event.stop_reason, self._clean(content), latency_ms
+                )
+                return replace(stopped, rate_limit_events=tuple(events), waited_s=waited)
+            self._sleep(event.waited_s)
+            waited += event.waited_s
+        evaluation = self._classify(tool, text, capture, bool(ran), content, latency_ms)
+        return replace(evaluation, rate_limit_events=tuple(events), waited_s=waited)
 
     def _classify(
         self,

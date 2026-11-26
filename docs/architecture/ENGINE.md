@@ -15,6 +15,7 @@ every request, signature and receipt check.
 | `gate/config.py` | Resolve `--gate trial\|keyed`, base URL rules and the optional ramen ai inference provider |
 | `gate/clients.py` | Build `RamenClient` or `TrialComplianceClient`; record each evaluated text with its verdict |
 | `gate/invoke.py` | Send one call through `RamenToolNode(shadow_mode=False)` and classify the outcome |
+| `gate/ratelimit.py` | Keyed HTTP 429 handling: `Retry-After` parsing, the retry decision, recorded events |
 | `gate/receipts.py` | Receipt class and independent verification through `ramen_ai.signed_verdict_problem` |
 | `gate/text.py` | The exact evaluated text (byte-identical to `RamenToolNode`) and trial size checks |
 | `runners/boundary.py` | Boundary mode |
@@ -50,7 +51,28 @@ real system.
 Keyed mode builds `RamenClient(require_verified_receipt=True)`. Trial mode builds
 `TrialComplianceClient`, which holds no key, sends no credentials, evaluates one bundle per
 request and fails closed unless the receipt is a verified `trial_<uuid>` receipt. After a
-trial `429`, the gate stops making requests and every later case reports `limit`.
+trial `429`, whatever its scope, the gate stops making requests and every later case reports
+`limit`. Trial limits are never retried.
+
+### Keyed rate limits
+
+A keyed `429` is retried only when all of these hold:
+
+- the error is a keyed `RamenApiError` with status 429 (never a `RamenTrialError`);
+- the response names a wait (`Retry-After` in seconds or as an HTTP date, otherwise the body's
+  `retry_after_seconds`) of at most `--max-retry-wait` seconds (default 60);
+- fewer than `--max-429-retries` retries (default 3) have been made for this call;
+- the stub tool has not run.
+
+The gate sleeps for exactly the named wait, then sends the call again through the same node.
+When a `429` is not retried, that call reports `limit`, the gate stops making requests, and the
+run exits with code 3. Other statuses, including a `503`, report `error` and are not retried.
+
+Nothing is retried silently. Each `429` prints one line to stderr and is kept in
+`results.jsonl` (`evaluations[].rate_limit_events`, `waited_s`, and `gate_retries` per
+result). `manifest.json` records the policy (`gate.retry_policy`) and run totals
+(`gate_rate_limits`), and `report.md` shows the retry count. `latency_ms` covers the final
+attempt only; backoff time is recorded separately and excluded from latency figures.
 
 ## Comparison loop
 
