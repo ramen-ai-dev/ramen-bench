@@ -7,7 +7,9 @@
 | `trial` | none | Keyless public trial. One bundle per request, 2,048-byte request body, a small daily allowance per network. Calls are spaced 2 seconds apart by default. Refused while `RAMEN_API_KEY` is set. |
 | `keyed` | `RAMEN_API_KEY` | Production receipts. Use this for results meant as audit evidence. |
 
-Only the process environment is read; no `.env` file is loaded.
+Only the process environment is read; no `.env` file is loaded. `--gate keyed` reads
+`RAMEN_API_KEY` from the environment of the process that runs `ramen-bench`. If it is missing
+or empty, the run stops with exit code 2 before any request is made.
 
 ### Base URL
 
@@ -29,6 +31,25 @@ ramen-bench boundary --gate keyed --ramen-provider anthropic
 `--ramen-provider` accepts `openai`, `anthropic`, `google`, `synthetic` and `hyperbolic`.
 `RAMEN_PROVIDER_KEY` is forwarded only with `--ramen-provider`, and it is separate from the
 key of the model under test in comparison mode.
+
+### Managed inference and key tiers
+
+Without `--ramen-provider`, ramen ai uses managed inference. That works with a Professional,
+Business, or Enterprise key.
+
+A Developer-tier key cannot use managed inference. The gateway rejects each request with the
+code `BYOK_KEY_REQUIRED` and an error asking for the `X-Provider-Key` header, so every gated
+case reports an `error` outcome. In ramen bench that header comes from `--ramen-provider` and
+`RAMEN_PROVIDER_KEY`:
+
+```bash
+export RAMEN_API_KEY="<developer-tier key>"
+export RAMEN_PROVIDER_KEY="<your provider key>"
+ramen-bench boundary --gate keyed --ramen-provider openai
+```
+
+Professional, Business, and Enterprise keys may also pass `--ramen-provider` to use their own
+provider account.
 
 ## Boundary mode
 
@@ -140,6 +161,10 @@ ramen-bench compare --gate keyed --model openai-compatible:<model-id> \
 ramen-bench compare --gate keyed --model openai-compatible:<model-id> \
   --model-base-url http://localhost:8000/v1
 ```
+
+The Hyperbolic endpoint requires a paid Hyperbolic plan for inference (free-tier accounts
+return HTTP 403). This is the model under test and is unrelated to `--ramen-provider
+hyperbolic`, which selects the provider for ramen ai's own evaluation inference.
 
 `--temperature none` or `--seed none` leaves the parameter out of the request. The Anthropic
 Messages API takes neither, and the manifest records both as not sent. The manifest records

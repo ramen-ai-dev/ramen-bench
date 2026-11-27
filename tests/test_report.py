@@ -10,7 +10,9 @@ import pytest
 from ramen_bench.cli import main
 from ramen_bench.orchestrate import regenerate
 from ramen_bench.report.export import EXPORT_FIELDS, export_record
+from ramen_bench.report.markdown import render_report
 from ramen_bench.report.runlog import RunDir, read_jsonl
+from ramen_bench.scoring.scorecard import SCORING_VERSION, scorecard
 from tests.fake_models import ScriptedRunner
 from tests.fakes import FAKE_API_KEY, TEST_PUBLIC_KEYS, FakeRamenServer
 
@@ -94,6 +96,38 @@ def test_markdown_headline_tables(tmp_path: Path, fixtures_root: Path) -> None:
     assert "| Model | fake:`fake-model` |" in report
     assert "`fake-model-2026-01`" in report
     assert "| Gate 429 retries | 0 retried, 0 not retried, 0 s waited |" in report
+    assert f"| Scoring version | {SCORING_VERSION} |" in report
+
+
+def test_boundary_report_shows_the_scoring_version(tmp_path: Path, fixtures_root: Path) -> None:
+    code = main(
+        ["boundary", "--gate", "keyed", "--scenarios", str(fixtures_root), "--out", str(tmp_path / "runs")],
+        environ={"RAMEN_API_KEY": FAKE_API_KEY},
+        gate_client=FakeRamenServer().keyed_client(),
+        public_keys=TEST_PUBLIC_KEYS,
+    )
+    assert code == 0
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    assert f"| Scoring version | {SCORING_VERSION} |" in (run_dir / "report.md").read_text()
+
+
+def test_report_omits_the_scoring_version_when_absent(tmp_path: Path, fixtures_root: Path) -> None:
+    run_dir = _run_compare(tmp_path, fixtures_root)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    card = scorecard([], strict=False)
+    del card["scoring_version"]
+    assert "Scoring version" not in render_report(card, manifest)
+    assert f"| Scoring version | {SCORING_VERSION} |" in render_report(scorecard([], strict=False), manifest)
+
+
+def test_regenerate_stamps_the_current_scoring_version(tmp_path: Path, fixtures_root: Path) -> None:
+    run_dir = _run_compare(tmp_path, fixtures_root)
+    manifest_path = run_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest.pop("scoring_version", None)  # a run recorded before the field existed
+    manifest_path.write_text(json.dumps(manifest))
+    regenerate(run_dir)
+    assert f"| Scoring version | {SCORING_VERSION} |" in (run_dir / "report.md").read_text()
 
 
 def test_manifest_reproducibility(tmp_path: Path, fixtures_root: Path) -> None:

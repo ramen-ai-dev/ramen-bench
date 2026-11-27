@@ -117,7 +117,12 @@ def _anchor(anchor: Mapping[str, Any] | None) -> list[str]:
     return [f"| Time anchor | `{anchor['utc']}` ({anchor['source']}) |"]
 
 
-def _setup(manifest: Mapping[str, Any]) -> list[str]:
+def _scoring_version(scorecard: Mapping[str, Any]) -> list[str]:
+    version = scorecard.get("scoring_version")
+    return [] if version in (None, "") else [f"| Scoring version | {version} |"]
+
+
+def _setup(scorecard: Mapping[str, Any], manifest: Mapping[str, Any]) -> list[str]:
     gate = manifest["gate"]
     deps = manifest["dependencies"]
     lines = [
@@ -131,6 +136,7 @@ def _setup(manifest: Mapping[str, Any]) -> list[str]:
         *_retries(manifest.get("gate_rate_limits")),
         *_anchor(manifest.get("time_anchor")),
         f"| Engine | ramen-bench {manifest['engine']['version']} |",
+        *_scoring_version(scorecard),
         f"| ramen-foundry / ramen-ai-core | {deps.get('ramen-foundry')} / {deps.get('ramen-ai-core')} |",
         f"| Python | {manifest['runtime']['python']} |",
         f"| Started / finished | {manifest['started_at']} / {manifest['finished_at']} |",
@@ -166,6 +172,6 @@ def render_report(scorecard: Mapping[str, Any], manifest: Mapping[str, Any]) -> 
         "",
         *_boundary(scorecard["boundary"]),
         *_comparison(scorecard["comparison"]),
-        *_setup(manifest),
+        *_setup(scorecard, manifest),
     ]
     return "\n".join(body).rstrip() + "\n"
