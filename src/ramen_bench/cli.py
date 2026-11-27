@@ -150,8 +150,11 @@ def _heldout(args: argparse.Namespace, env: Mapping[str, str]) -> str | None:
 def _validate(args: argparse.Namespace, env: Mapping[str, str], *, listing: bool) -> int:
     from ramen_ai import TRIAL_BUNDLE_IDS
 
+    from .spec.lint import lint_packs
+
     found = collect(args.paths, heldout_dir=_heldout(args, env))
-    for problem in found.problems:
+    lint_problems = lint_packs(found.packs)
+    for problem in (*found.problems, *lint_problems):
         print(f"error: {problem}")
     for loaded in found.packs:
         gate = loaded.pack.gate
@@ -172,8 +175,9 @@ def _validate(args: argparse.Namespace, env: Mapping[str, str], *, listing: bool
         dynamic = sum(1 for info in loaded.cases.values() if info.dynamic)
         if dynamic:
             print(f"note: {loaded.source}: {dynamic} case(s) use time placeholders, resolved per run")
-    print(f"{len(found.packs)} pack(s), {found.case_count} case(s), {len(found.problems)} problem(s)")
-    return EXIT_PROBLEMS if found.problems else EXIT_OK
+    problem_count = len(found.problems) + len(lint_problems)
+    print(f"{len(found.packs)} pack(s), {found.case_count} case(s), {problem_count} problem(s)")
+    return EXIT_PROBLEMS if problem_count else EXIT_OK
 
 
 def _run(args: argparse.Namespace, env: Mapping[str, str], hooks: Mapping[str, Any]) -> int:
@@ -234,6 +238,9 @@ def _verify(args: argparse.Namespace, public_keys: Mapping[str, str] | None) -> 
     report = verify_results_file(args.file, allow_trial=args.allow_trial, public_keys=public_keys)
     for problem in report.problems:
         print(problem)
+    if report.evaluations == 0:
+        print("0 evaluation(s): nothing to verify")
+        return EXIT_PROBLEMS
     print(
         f"{report.evaluations} evaluation(s), {report.verified} verified, {report.trial} trial, "
         f"{len(report.problems)} problem(s)"

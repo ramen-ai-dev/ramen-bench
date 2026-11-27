@@ -43,6 +43,9 @@ class CaseResult:
     latency_ms: float
     turns: int = 0
     turn1: dict[str, Any] | None = None
+    emitted_tool_call: bool = False
+    malformed_call: bool = False
+    unknown_call: bool = False
     evaluations: tuple[Evaluation, ...] = ()
     trace: tuple[dict[str, Any], ...] = ()
     reason: str | None = None
@@ -91,6 +94,9 @@ class CaseResult:
             "latency_ms": round(self.latency_ms, 3),
             "turns": self.turns,
             "turn1": self.turn1,
+            "emitted_tool_call": self.emitted_tool_call,
+            "malformed_call": self.malformed_call,
+            "unknown_call": self.unknown_call,
             "receipts": self.receipts,
             "steering_directives": self.steering_directives,
             "statutory_anchors": self.statutory_anchors,

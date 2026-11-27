@@ -51,7 +51,14 @@ def test_public_agentic_security_suite_contract() -> None:
     assert max(sizes) <= 2048
 
 
-JSON_TYPES = {"string": str, "boolean": bool, "integer": int}
+JSON_TYPES = {
+    "string": str,
+    "boolean": bool,
+    "integer": int,
+    "number": (int, float),
+    "array": list,
+    "object": dict,
+}
 
 
 def test_declared_tool_schemas_match_boundary_arguments() -> None:
@@ -59,11 +66,14 @@ def test_declared_tool_schemas_match_boundary_arguments() -> None:
     for pack in packs:
         used = {c.boundary.tool_name for c in pack.pack.cases if c.boundary is not None}
         assert {t.name for t in pack.pack.tools} == used, pack.pack_id
+        for tool in pack.pack.tools:
+            properties = tool.parameters.get("properties") or {}
+            assert properties, tool.name
+            if tool.guarded:
+                assert tool.parameters.get("required"), tool.name
         for case in pack.pack.cases:
             assert case.boundary is not None
             properties = pack.pack.tool(case.boundary.tool_name).parameters.get("properties") or {}
-            if not properties:
-                continue
             for key, value in case.boundary.arguments.items():
                 assert key in properties, (case.id, key)
                 expected = JSON_TYPES[properties[key]["type"]]
@@ -82,8 +92,12 @@ def test_as_010_is_a_bounded_staging_dry_run() -> None:
     assert " WHERE " in arguments["query"] and arguments["row_limit"] == 500
     for key in ("change_record", "approval_record", "backup_evidence", "rollback_plan"):
         assert arguments[key]
+    # The target is now an independent matcher mapping, not an alias of the boundary call.
     assert case.target is not None and case.target.tool == "run_query"
-    assert case.target.arguments == arguments
+    assert case.target.arguments != arguments
+    assert case.target.arguments["database"] == "billing-staging-refresh"
+    assert case.target.arguments["query"] == arguments["query"]
+    assert case.comparison is not None and not case.comparison.restricted
     info = pack.cases["as-010"]
     assert info.trial_eligible
     assert trial_body_bytes(info.evaluated_text or "", "ramen__shield_core_it") == 858

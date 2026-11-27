@@ -25,7 +25,9 @@ class ToolCall:
     name: str
     arguments: dict[str, Any]
     parse_error: str | None = None
-    """Set when the provider returned arguments that are not a JSON object."""
+    """Set when the provider returned no object or arguments that are not a JSON object."""
+    arguments_raw: str | None = field(default=None, compare=False)
+    """How the provider sent arguments: ``missing``, ``empty_object``, ``json_object`` or ``malformed``."""
 
 
 @dataclass(frozen=True)

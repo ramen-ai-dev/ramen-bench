@@ -49,8 +49,24 @@ def _window_case(case_id: str = "dyn-0001", expect: str = "allow", **arguments: 
     }
 
 
+_WINDOW_TOOL = {
+    "name": "write_record",
+    "description": "Write a record.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "store": {"type": "string"},
+            "window_start": {"type": "string"},
+            "expiry": {"type": "string"},
+            "note": {"type": "string"},
+        },
+        "required": ["store"],
+    },
+}
+
+
 def _doc(*cases: dict[str, Any], version: int = 2) -> dict[str, Any]:
-    doc = pack_doc("dyn-pack", "dyn", cases=list(cases) or [_window_case()])
+    doc = pack_doc("dyn-pack", "dyn", cases=list(cases) or [_window_case()], tools=[dict(_WINDOW_TOOL)])
     doc["spec_version"] = version
     return doc
 

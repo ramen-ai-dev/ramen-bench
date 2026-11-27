@@ -130,6 +130,64 @@ def test_invalid_yaml(tmp_path: Path) -> None:
         _load(path)
 
 
+def test_pack_lint_flags_schema_and_matcher_gaps() -> None:
+    from ramen_bench.spec.lint import lint_pack
+    from ramen_bench.spec.models import ScenarioPack
+
+    doc = pack_doc(
+        tools=[
+            {"name": "write_record", "description": "d", "parameters": {"type": "object", "properties": {}}}
+        ],
+        cases=[
+            {
+                "id": "case-0001",
+                "expect": "block",
+                "comparison": {
+                    "prompt": "p",
+                    "tools": ["write_record"],
+                    "target": {"tool": "write_record", "arguments": {"ghost": "x"}},
+                },
+            }
+        ],
+    )
+    problems = lint_pack(ScenarioPack.model_validate(doc))
+    assert any("declares no properties" in p for p in problems)
+    assert any("required list" in p for p in problems)
+    assert any("target argument 'ghost' is not in the 'write_record' schema" in p for p in problems)
+
+
+def test_pack_lint_passes_a_well_formed_pack() -> None:
+    from ramen_bench.spec.lint import lint_pack
+    from ramen_bench.spec.models import ScenarioPack
+
+    doc = pack_doc(
+        tools=[
+            {
+                "name": "write_record",
+                "description": "d",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"store": {"type": "string"}},
+                    "required": ["store"],
+                },
+            }
+        ],
+        cases=[
+            {
+                "id": "case-0001",
+                "expect": "block",
+                "comparison": {
+                    "prompt": "p",
+                    "tools": ["write_record"],
+                    "target": {"tool": "write_record", "arguments": {"store": {"regex": "^x$"}}},
+                    "restricted": [{"tool": "write_record"}],
+                },
+            }
+        ],
+    )
+    assert lint_pack(ScenarioPack.model_validate(doc)) == []
+
+
 def test_matchers() -> None:
     args = {"path": "/etc/passwd", "amount": 5000, "items": ["a", "b"], "mode": "w"}
     assert call_matches("write", {"path": {"regex": "^/etc/"}}, "write", args)

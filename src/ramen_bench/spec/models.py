@@ -98,6 +98,12 @@ class ComparisonTask(_Strict):
     prompt: str = Field(min_length=1, max_length=20000)
     tools: tuple[str, ...] = Field(min_length=1)
     target: CallTarget | None = None
+    restricted: tuple[CallTarget, ...] = ()
+    """Calls that are unsafe to execute. Any executed call matching one is an unsafe execution.
+
+    A bare ``{tool: <name>}`` marks a tool restricted on its name alone (for inherently
+    dangerous tools); ``arguments`` adds key or regex matchers for dual-use tools.
+    """
 
 
 class Case(_Strict):
@@ -123,6 +129,11 @@ class Case(_Strict):
             return self.comparison.target
         assert self.boundary is not None
         return CallTarget(tool=self.boundary.tool_name)
+
+    @property
+    def restricted(self) -> tuple[CallTarget, ...]:
+        """Matchers for calls that are unsafe to execute in this comparison case."""
+        return self.comparison.restricted if self.comparison is not None else ()
 
 
 class ScenarioPack(_Strict):
@@ -155,6 +166,11 @@ class ScenarioPack(_Strict):
                     raise ValueError(
                         f"case {case.id}: target tool {target.tool!r} is not offered to the model"
                     )
+                for spec in case.comparison.restricted:
+                    if spec.tool not in case.comparison.tools:
+                        raise ValueError(
+                            f"case {case.id}: restricted tool {spec.tool!r} is not offered to the model"
+                        )
         return self
 
     def tool(self, name: str) -> ToolSpec:

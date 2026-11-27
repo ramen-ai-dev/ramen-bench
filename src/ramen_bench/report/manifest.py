@@ -13,6 +13,7 @@ from typing import Any
 from .._time import utc_now
 from .._version import __version__
 from ..gate.config import GateConfig
+from ..scoring.scorecard import SCORING_VERSION
 from ..spec.loader import LoadedPack
 
 MANIFEST_SCHEMA = "ramen-bench.manifest/1"
@@ -74,6 +75,7 @@ def build_manifest(
         "schema": MANIFEST_SCHEMA,
         "run_id": run_id,
         "mode": mode,
+        "scoring_version": SCORING_VERSION,
         "started_at": started_at,
         "finished_at": finished_at or utc_now(),
         "engine": {"name": "ramen-bench", "version": __version__, "git": engine_git_revision()},

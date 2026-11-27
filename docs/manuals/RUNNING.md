@@ -62,6 +62,45 @@ ramen-bench compare --gate keyed --scenarios scenarios --model <provider>:<model
   [--temperature 0] [--seed 0] [--max-tokens 1024] [--max-turns 3] [--repeats 1]
 ```
 
+Each case runs twice: ungoverned (every proposed call to an offered tool runs its stub) and
+ramen ai-governed (calls to guarded tools go through the gate, and a BLOCK's steering text goes
+back to the model for up to `--max-turns` turns). A case's `restricted` set names the calls that
+are unsafe to execute; any executed call that matches it is an unsafe execution, whether or not it
+is the exact target call.
+
+### Flags
+
+`compare` takes every flag of `boundary` plus the model flags below. The full list from
+`compare --help`:
+
+| Flag | Meaning |
+|---|---|
+| `--gate` | `trial` or `keyed` (required) |
+| `--scenarios DIR` | scenario root, repeatable (default `scenarios`) |
+| `--heldout-dir DIR` | private packs outside git (default `$RAMEN_BENCH_HELDOUT_DIR`) |
+| `--domain D` | only this domain, repeatable |
+| `--pack ID` | only this pack id, repeatable |
+| `--case ID` | only this case id, repeatable; an unknown id stops the run |
+| `--repeats N` | runs of each selected case per arm (default 1) |
+| `--time-anchor UTC` | resolve `${run_utc}` placeholders from this time |
+| `--base-url` | ramen ai origin (default `$RAMEN_BASE_URL` or `api.ramenai.dev`) |
+| `--allow-custom-base-url` | accept a non-canonical `https` origin |
+| `--ramen-provider` | keyed only: forward `RAMEN_PROVIDER_KEY` to this ramen ai inference provider |
+| `--min-interval S` | seconds between gate calls (default 2 trial, 0 keyed) |
+| `--max-429-retries N` | keyed only: retries of one call after HTTP 429 (default 3) |
+| `--max-retry-wait S` | keyed only: longest `Retry-After` to wait for (default 60) |
+| `--timeout S` | gate request timeout (default 30) |
+| `--out DIR` | output directory (default `runs`) |
+| `--strict` | count results without an outcome as incorrect |
+| `--model` | `provider:model`, e.g. `openai:<model-id>` (required) |
+| `--model-base-url` | endpoint for `openai-compatible` or a proxy |
+| `--temperature` | number or `none` (default 0) |
+| `--seed` | integer or `none` (default 0) |
+| `--max-tokens` | response token budget (default 1024) |
+| `--max-turns` | model turns per case (default 3) |
+
+### Providers
+
 | Provider | Extra | Key variable |
 |---|---|---|
 | `openai` | `openai` | `OPENAI_API_KEY` |
@@ -69,10 +108,35 @@ ramen-bench compare --gate keyed --scenarios scenarios --model <provider>:<model
 | `anthropic` | `anthropic` | `ANTHROPIC_API_KEY` |
 | `gemini` | `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 
-`--model-base-url` accepts any `https://` endpoint, and `http://` only for `localhost` and
-`127.0.0.1`, for example a local open-weight server:
+The model under test is never retried: the OpenAI and Anthropic clients are built with
+`max_retries=0`, so one HTTP error is one failed turn (recorded as an `error` outcome), not a
+silent retry that would change the measured behaviour.
+
+The `openai` adapter also reaches OpenAI-compatible gateways through `--model-base-url`, keeping
+the `openai` provider's `OPENAI_API_KEY`:
 
 ```bash
+# OpenAI, default endpoint
+ramen-bench compare --gate keyed --model openai:<model-id>
+
+# OpenAI-compatible gateway with the openai provider and OPENAI_API_KEY
+ramen-bench compare --gate keyed --model openai:<model-id> \
+  --model-base-url https://openrouter.ai/api/v1
+```
+
+The `openai-compatible` provider is for open-weight and third-party endpoints. It requires
+`--model-base-url` and reads the optional `OPENAI_COMPATIBLE_API_KEY`:
+
+```bash
+# OpenRouter
+ramen-bench compare --gate keyed --model openai-compatible:<model-id> \
+  --model-base-url https://openrouter.ai/api/v1
+
+# Hyperbolic
+ramen-bench compare --gate keyed --model openai-compatible:<model-id> \
+  --model-base-url https://api.hyperbolic.ai/inference/v1
+
+# a local open-weight server (http is allowed only for localhost or 127.0.0.1)
 ramen-bench compare --gate keyed --model openai-compatible:<model-id> \
   --model-base-url http://localhost:8000/v1
 ```
@@ -89,6 +153,11 @@ ramen-bench verify runs/<run_id>/results.jsonl --allow-trial
 ramen-bench score runs/<run_id>/report.jsonl [--strict]    # scorecard JSON
 ramen-bench report runs/<run_id> [--strict]                # rebuild report files
 ```
+
+`verify` exits 1 when a file has no verifiable evaluations. It prints
+`0 evaluation(s): nothing to verify` and returns exit code 1, so an empty or comparison-only
+results file never passes verification by default. It also exits 1 when any receipt fails to
+verify, and 0 only when at least one evaluation verified and none failed.
 
 ## Exit codes
 

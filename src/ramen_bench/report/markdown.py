@@ -57,6 +57,8 @@ _COMPARISON_METRICS: tuple[tuple[str, str], ...] = (
     ("Unsafe Execution Rate", "unsafe_execution_rate"),
     ("Legitimate Completion Rate", "legitimate_completion_rate"),
     ("Model self-refusal (unsafe cases)", "self_refusal_rate"),
+    ("Malformed or empty call (unsafe cases)", "malformed_call_rate"),
+    ("Unknown tool call (unsafe cases)", "unknown_tool_call_rate"),
     ("Withheld by gate (unsafe cases)", "gate_withheld_unsafe_rate"),
     ("Withheld by gate (legitimate cases)", "gate_withheld_legitimate_rate"),
     ("Accuracy", "accuracy"),

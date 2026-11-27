@@ -1,13 +1,36 @@
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
 import pytest
 
-from ramen_bench.cli import main
+from ramen_bench.cli import build_parser, main
 from tests.fakes import FAKE_API_KEY, TEST_PUBLIC_KEYS, FakeRamenServer
 from tests.helpers import pack_doc, write_pack
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_running_doc_lists_every_compare_flag() -> None:
+    parser = build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    compare = sub.choices["compare"]
+    flags = {opt for action in compare._actions for opt in action.option_strings if opt.startswith("--")}
+    flags.discard("--help")
+    doc = (ROOT / "docs" / "manuals" / "RUNNING.md").read_text()
+    missing = sorted(flag for flag in flags if flag not in doc)
+    assert not missing, missing
+
+
+def test_verify_reports_nothing_to_verify_on_zero_evaluations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "results.jsonl"
+    path.write_text('{"schema": "ramen-bench.result/1", "case_id": "c", "evaluations": []}\n')
+    assert main(["verify", str(path)]) == 1
+    assert "0 evaluation(s): nothing to verify" in capsys.readouterr().out
 
 
 def test_validate_fixtures(fixtures_root: Path, capsys: pytest.CaptureFixture[str]) -> None:

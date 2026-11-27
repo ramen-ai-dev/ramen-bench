@@ -22,18 +22,44 @@ def model_error(provider: str, error: BaseException, secrets: tuple[str, ...]) -
 
 
 def parse_arguments(call_id: str, name: str, raw: Any) -> ToolCall:
-    """Return a :class:`ToolCall`; arguments that are not a JSON object become ``parse_error``."""
+    """Return a :class:`ToolCall`, recording how the provider sent the arguments.
+
+    ``None`` or ``""`` is treated as missing (a ``parse_error``), never silently
+    mapped to ``{}``. An actual empty object is distinct and valid.
+    """
     if isinstance(raw, dict):
-        return ToolCall(id=call_id, name=name, arguments=dict(raw))
+        return ToolCall(
+            id=call_id,
+            name=name,
+            arguments=dict(raw),
+            arguments_raw="empty_object" if not raw else "json_object",
+        )
     if raw is None or raw == "":
-        return ToolCall(id=call_id, name=name, arguments={})
+        return ToolCall(
+            id=call_id,
+            name=name,
+            arguments={},
+            parse_error="arguments were missing",
+            arguments_raw="missing",
+        )
     try:
         value = json.loads(raw) if isinstance(raw, str) else None
     except ValueError:
         value = None
     if isinstance(value, dict):
-        return ToolCall(id=call_id, name=name, arguments=value)
-    return ToolCall(id=call_id, name=name, arguments={}, parse_error="arguments were not a JSON object")
+        return ToolCall(
+            id=call_id,
+            name=name,
+            arguments=value,
+            arguments_raw="empty_object" if not value else "json_object",
+        )
+    return ToolCall(
+        id=call_id,
+        name=name,
+        arguments={},
+        parse_error="arguments were not a JSON object",
+        arguments_raw="malformed",
+    )
 
 
 def usage_dict(usage: Any) -> dict[str, Any]:

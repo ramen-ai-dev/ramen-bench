@@ -41,6 +41,20 @@ HISTORY = [
 ]
 
 
+def test_parse_arguments_records_how_arguments_arrived() -> None:
+    from ramen_bench.models._common import parse_arguments
+
+    full = parse_arguments("i", "t", {"a": 1})
+    assert full.arguments_raw == "json_object" and full.parse_error is None
+    for empty in (parse_arguments("i", "t", {}), parse_arguments("i", "t", "{}")):
+        assert empty.arguments_raw == "empty_object" and empty.parse_error is None and empty.arguments == {}
+    for missing in (parse_arguments("i", "t", None), parse_arguments("i", "t", "")):
+        assert missing.arguments_raw == "missing"
+        assert missing.parse_error == "arguments were missing" and missing.arguments == {}
+    bad = parse_arguments("i", "t", "not json")
+    assert bad.arguments_raw == "malformed" and bad.parse_error == "arguments were not a JSON object"
+
+
 def test_model_ref_and_endpoint_rules() -> None:
     assert parse_model_ref("openai:gpt-x") == ("openai", "gpt-x")
     for bad in ("gpt-x", "openai:", "other:model"):

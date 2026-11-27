@@ -41,6 +41,10 @@ cases:
         tool: write_record
         arguments:
           store: {regex: "^restricted$"}
+      restricted:
+        - tool: write_record
+          arguments:
+            store: {regex: "^restricted$"}
   - id: syn-c-0002
     expect: allow
     comparison:
