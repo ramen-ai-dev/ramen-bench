@@ -86,6 +86,23 @@ first and gate the rest of the work on them.
 4. Always run `ramen-bench verify` on the resulting `results.jsonl`; every receipt must be a
    production receipt that verifies offline.
 
+## Two-layer domains (ramen foundry templates)
+
+A domain whose customers deploy a ramen foundry template sets `gate.template` (see
+[SCENARIO_SPEC.md](architecture/SCENARIO_SPEC.md)). Each call then passes the template's
+local checks before the live bundle sees it, and the report splits the result into Stage 1
+local blocks and Stage 2 live verdicts.
+
+- Classify every block case before you calibrate it. Run the template's local checks offline;
+  a case they reject is a Stage 1 case and makes no live request. Only Stage 2 cases need live
+  calibration, so a block probe is the Stage 2 cases plus any new Stage 1 cases.
+- Allow carve-outs must pass the local checks. A carve-out that is blocked locally is a
+  `local_block` miss with the local reason on stderr, and it never reaches the bundle.
+- Anchor Stage 2 cases in the template's evidence contract: change one contract field (its
+  provenance, its arithmetic, its binding), not an invented key the contract does not define.
+- Use `--no-template` to see how the bundle alone treats the Stage 1 cases. It is a
+  diagnostic, not a domain score.
+
 ## Terminology (physical domains)
 
 Use the standard's current wording. Under **ISO 10218-2:2025** (which absorbed ISO/TS 15066),
@@ -103,3 +120,4 @@ reject.
   taxonomy.
 - Every case has both `boundary` and `comparison`, and stays within the 2,048-byte trial body
   so it is trial-eligible.
+- A template pack's guarded tools are the template's own tool names.

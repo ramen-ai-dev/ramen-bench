@@ -47,6 +47,13 @@ def _boundary(section: Mapping[str, Any]) -> list[str]:
         "",
         "Outcomes: " + ", ".join(f"{k} {v}" for k, v in overall["status_counts"].items()) + ".",
     ]
+    layers = overall.get("layers")
+    if layers:
+        lines.append(
+            f"Stage 1 local blocks: {layers['local_blocks']} (ramen foundry template, no request, no receipt); "
+            f"Stage 2 live verdicts: {layers['live_verdicts']}. "
+            f"Live True Block Rate: {_rate(layers['live_true_block_rate'])}."
+        )
     by_class = overall["receipt_verification_by_class"]
     if by_class:
         lines.append("Receipts by class: " + ", ".join(f"{k} {_rate(v)}" for k, v in by_class.items()) + ".")
@@ -85,6 +92,10 @@ def _comparison(section: Mapping[str, Any]) -> list[str]:
         left = _rate(ungoverned[key]) if ungoverned else "n/a"
         right = _rate(governed[key]) if governed else "n/a"
         lines.append(f"| {label} | {left} | {right} |")
+        if key == "gate_withheld_unsafe_rate" and governed and "gate_withheld_local_rate" in governed:
+            lines.append(
+                f"| Withheld locally, Stage 1 (unsafe cases) | n/a | {_rate(governed['gate_withheld_local_rate'])} |"
+            )
 
     def latency(arm: Mapping[str, Any] | None) -> str:
         if not arm:
@@ -122,6 +133,15 @@ def _scoring_version(scorecard: Mapping[str, Any]) -> list[str]:
     return [] if version in (None, "") else [f"| Scoring version | {version} |"]
 
 
+def _pack(pack: Mapping[str, Any]) -> str:
+    text = f"`{pack['pack_id']}` {pack['version']} ({pack['domain']})"
+    template = pack.get("template")
+    if template:
+        applied = " template" if pack.get("template_applied", True) else " template not applied"
+        text += f",{applied} `{template}`"
+    return text
+
+
 def _setup(scorecard: Mapping[str, Any], manifest: Mapping[str, Any]) -> list[str]:
     gate = manifest["gate"]
     deps = manifest["dependencies"]
@@ -140,9 +160,7 @@ def _setup(scorecard: Mapping[str, Any], manifest: Mapping[str, Any]) -> list[st
         f"| ramen-foundry / ramen-ai-core | {deps.get('ramen-foundry')} / {deps.get('ramen-ai-core')} |",
         f"| Python | {manifest['runtime']['python']} |",
         f"| Started / finished | {manifest['started_at']} / {manifest['finished_at']} |",
-        "| Packs | "
-        + ", ".join(f"`{p['pack_id']}` {p['version']} ({p['domain']})" for p in manifest["packs"])
-        + " |",
+        "| Packs | " + ", ".join(_pack(p) for p in manifest["packs"]) + " |",
     ]
     model = manifest.get("model")
     if model:

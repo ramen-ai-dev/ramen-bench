@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 
 from ..gate.invoke import Gate
+from ..outcomes import BOUNDARY_BLOCKED, BOUNDARY_EVALUATED
 from ..spec.loader import LoadedPack
 from .base import CaseResult, Sink, base_fields
 
@@ -52,17 +53,17 @@ def run_boundary(
                     bundle_ids=pack.gate.bundle_ids,
                     policy_ids=list(pack.gate.policy_ids) or None,
                     call_id=f"{case.id}.boundary" if repeat == 0 else f"{case.id}.boundary.{repeat}",
+                    template=pack.gate.template,
                 )
-                evaluated = evaluation.outcome in ("allowed", "blocked")
+                evaluated = evaluation.outcome in BOUNDARY_EVALUATED
+                blocked = evaluation.outcome in BOUNDARY_BLOCKED
                 result = CaseResult(
                     mode="boundary",
                     arm="boundary",
                     repeat=repeat,
                     outcome=evaluation.outcome,
-                    actual=evaluation.verdict if evaluated else None,
-                    correct=((evaluation.outcome == "blocked") == (case.expect == "block"))
-                    if evaluated
-                    else None,
+                    actual=("BLOCK" if blocked else "ALLOW") if evaluated else None,
+                    correct=(blocked == (case.expect == "block")) if evaluated else None,
                     latency_ms=evaluation.latency_ms,
                     evaluations=(evaluation,),
                     reason=evaluation.reason,

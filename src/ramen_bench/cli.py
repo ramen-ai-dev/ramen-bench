@@ -101,6 +101,11 @@ def _run_args(parser: argparse.ArgumentParser) -> None:
         metavar="S",
         help="keyed only: longest Retry-After to wait for (default: 60)",
     )
+    parser.add_argument(
+        "--no-template",
+        action="store_true",
+        help="evaluate template packs through a bare RamenToolNode, skipping the template's local checks",
+    )
     parser.add_argument("--timeout", type=float, default=30.0, metavar="S", help="gate request timeout")
     parser.add_argument("--out", default="runs", help="output directory (default: runs)")
     parser.add_argument("--strict", action="store_true", help="count results without an outcome as incorrect")
@@ -172,6 +177,8 @@ def _validate(args: argparse.Namespace, env: Mapping[str, str], *, listing: bool
         ]
         if skipped:
             print(f"note: {loaded.source}: {len(skipped)} boundary case(s) run in keyed mode only")
+        if gate.template:
+            print(f"note: {loaded.source}: runs on the ramen foundry {gate.template} template")
         dynamic = sum(1 for info in loaded.cases.values() if info.dynamic)
         if dynamic:
             print(f"note: {loaded.source}: {dynamic} case(s) use time placeholders, resolved per run")
@@ -198,6 +205,7 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], hooks: Mapping[str, A
         max_429_retries=args.max_429_retries,
         max_retry_wait_s=args.max_retry_wait,
         timeout_s=args.timeout,
+        no_template=args.no_template,
         out=args.out,
         strict=args.strict,
         environ=env,
@@ -238,12 +246,13 @@ def _verify(args: argparse.Namespace, public_keys: Mapping[str, str] | None) -> 
     report = verify_results_file(args.file, allow_trial=args.allow_trial, public_keys=public_keys)
     for problem in report.problems:
         print(problem)
-    if report.evaluations == 0:
+    if report.evaluations == 0 and report.local_blocks == 0:
         print("0 evaluation(s): nothing to verify")
         return EXIT_PROBLEMS
+    local = f", {report.local_blocks} local block(s) reproduced" if report.local_records else ""
     print(
-        f"{report.evaluations} evaluation(s), {report.verified} verified, {report.trial} trial, "
-        f"{len(report.problems)} problem(s)"
+        f"{report.evaluations} evaluation(s), {report.verified} verified, {report.trial} trial"
+        f"{local}, {len(report.problems)} problem(s)"
     )
     return EXIT_OK if report.ok else EXIT_PROBLEMS
 

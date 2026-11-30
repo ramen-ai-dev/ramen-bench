@@ -12,6 +12,13 @@ Outcomes:
 * ``error``: no verdict (transport failure, API error, invalid call).
 * ``limit``: the keyless trial allowance is used up, or a keyed 429 was not retried (see
   :mod:`ramen_bench.gate.ratelimit`). Later calls return ``limit`` without a request.
+* ``local_block``: the pack's ramen foundry template (``gate.template``) withheld the call
+  in its local checks (Stage 1). No request was made, so there is no verdict and no receipt.
+
+With a template, the call goes through the template's agent: its local checks run
+first and, only if they pass, its own ``RamenToolNode`` asks ramen ai (Stage 2). The
+agent verifies receipts against the pinned production keys; this gate still checks
+every receipt again independently.
 
 A keyed 429 with a short ``Retry-After`` is retried after that wait, at most
 ``max_429_retries`` times. Every 429 is kept in ``Evaluation.rate_limit_events``;
@@ -37,9 +44,11 @@ from .clients import Capture, ComplianceClient, RecordingClient, build_client, c
 from .config import GateConfig
 from .ratelimit import RateLimitEvent, decide, keyed_rate_limit, summarize
 from .receipts import ReceiptClass, binding_from, extract_receipt, receipt_class, receipt_problem
+from .templates import build_agent
 from .text import evaluated_text
 
-GateOutcome = Literal["allowed", "blocked", "unverified", "error", "limit"]
+GateOutcome = Literal["allowed", "blocked", "unverified", "error", "limit", "local_block"]
+Layer = Literal["live", "local"]
 Verdict = Literal["ALLOW", "BLOCK"]
 _LLM_NODE = "agent"
 
@@ -65,6 +74,10 @@ class Evaluation:
     statutory_anchors: tuple[str, ...] = ()
     rate_limit_events: tuple[RateLimitEvent, ...] = ()
     waited_s: float = 0.0
+    template: str | None = None
+    """The ramen foundry template the call ran through, or ``None`` for a bare ``RamenToolNode``."""
+    layer: Layer | None = None
+    """``local`` for a template's local block, ``live`` once a request reached ramen ai."""
 
     @property
     def retries(self) -> int:
@@ -88,6 +101,8 @@ class Evaluation:
             "latency_ms": round(self.latency_ms, 3),
             "rate_limit_events": [event.to_record() for event in self.rate_limit_events],
             "waited_s": round(self.waited_s, 3),
+            "template": self.template,
+            "layer": self.layer,
         }
 
 
@@ -113,13 +128,16 @@ class Gate:
         pacer: Pacer | None = None,
         sleep: Callable[[float], None] | None = None,
         notify: Callable[[str], None] | None = None,
+        use_templates: bool = True,
     ) -> None:
         self.config = config
+        self.use_templates = use_templates
+        """``False`` (``--no-template``) evaluates template packs through a bare ``RamenToolNode``."""
         self._owns_client = client is None
         self._inner = client if client is not None else build_client(config)
-        self._client = RecordingClient(self._inner)
         self._public_keys = dict(public_keys) if public_keys is not None else None
         self._pacer = pacer if pacer is not None else Pacer(config.min_interval_s)
+        self._client = RecordingClient(self._inner, before=self._pacer.wait)
         self._sleep = sleep if sleep is not None else time.sleep
         self._notify = notify
         self.limit_reached = False
@@ -160,41 +178,43 @@ class Gate:
         bundle_ids: list[str] | None,
         policy_ids: list[str] | None,
         call_id: str,
+        template: str | None = None,
     ) -> Evaluation:
         text = evaluated_text(tool.name, arguments)
+        applied = template if self.use_templates else None
         if self.limit_reached:
             reason = self.limit_reason or "the gate stopped making requests"
-            return self._result(tool, "limit", text, None, False, reason, reason, 0.0)
+            refused = self._result(tool, "limit", text, None, False, reason, reason, 0.0)
+            return replace(refused, template=applied)
         ran: list[Mapping[str, Any]] = []
-        provider = self.config.mode == "keyed" and self.config.provider_name is not None
-        node = RamenToolNode(
-            client=cast(Any, self._client),
-            tools={tool.name: _stub_tool(tool, ran)},
-            llm_node=_LLM_NODE,
-            bundle_ids=bundle_ids,
-            policy_ids=policy_ids,
-            provider_key=self.config.provider_key if provider else None,
-            provider_name=self.config.provider_name if provider else None,
-            public_keys=self._public_keys,
-            shadow_mode=False,
-        )
+        try:
+            call = self._caller(tool, ran, bundle_ids=bundle_ids, policy_ids=policy_ids, template=applied)
+        except Exception as error:
+            reason = self._clean(f"the gate could not be set up; tool was not executed: {error}")
+            failed_setup = self._result(tool, "error", text, None, False, reason, reason, 0.0)
+            return replace(failed_setup, template=applied)
         events: list[RateLimitEvent] = []
         waited = 0.0
         while True:
             before = len(self._client.captures)
-            self._pacer.wait()
+            paced_before = self._client.paced_s
             started = time.perf_counter()
+            failed = False
             try:
                 invocation = ToolInvocation(name=tool.name, arguments=dict(arguments), tool_call_id=call_id)
-                command = node({"tool_invocation": invocation})
+                command = call(invocation)
                 update = command.update
                 assert isinstance(update, dict)
                 content = str(update["messages"][-1].content)
             except Exception as error:
+                failed = True
                 content = f"Governance evaluation failed; tool was not executed: {error}"
-            latency_ms = (time.perf_counter() - started) * 1000
+            latency_ms = (time.perf_counter() - started - (self._client.paced_s - paced_before)) * 1000
             captures = self._client.captures[before:]
             capture = captures[-1] if captures else None
+            if applied is not None and capture is None and not failed and not ran:
+                local = self._local_block(tool, text, content, latency_ms)
+                return replace(local, template=applied, rate_limit_events=tuple(events), waited_s=waited)
             limited = keyed_rate_limit(capture.error) if capture is not None else None
             if limited is None or self.config.mode != "keyed":
                 break
@@ -214,11 +234,66 @@ class Gate:
                 stopped = self._result(
                     tool, "limit", text, None, bool(ran), event.stop_reason, self._clean(content), latency_ms
                 )
-                return replace(stopped, rate_limit_events=tuple(events), waited_s=waited)
+                return replace(
+                    stopped, template=applied, layer="live", rate_limit_events=tuple(events), waited_s=waited
+                )
             self._sleep(event.waited_s)
             waited += event.waited_s
         evaluation = self._classify(tool, text, capture, bool(ran), content, latency_ms)
-        return replace(evaluation, rate_limit_events=tuple(events), waited_s=waited)
+        return replace(
+            evaluation,
+            template=applied,
+            layer="live" if capture is not None else None,
+            rate_limit_events=tuple(events),
+            waited_s=waited,
+        )
+
+    def _caller(
+        self,
+        tool: ToolSpec,
+        ran: list[Mapping[str, Any]],
+        *,
+        bundle_ids: list[str] | None,
+        policy_ids: list[str] | None,
+        template: str | None,
+    ) -> Callable[[ToolInvocation], Any]:
+        """Return a function that runs one invocation through the node or the template's agent."""
+        provider = self.config.mode == "keyed" and self.config.provider_name is not None
+        provider_key = self.config.provider_key if provider else None
+        provider_name = self.config.provider_name if provider else None
+        stub = _stub_tool(tool, ran)
+        if template is not None:
+            agent = build_agent(
+                template,
+                client=self._client,
+                tools={tool.name: stub},
+                provider_key=provider_key,
+                provider_name=provider_name,
+            )
+
+            def through_agent(invocation: ToolInvocation) -> Any:
+                return agent.execute(
+                    invocation.name, invocation.arguments, tool_call_id=invocation.tool_call_id
+                )
+
+            return through_agent
+        node = RamenToolNode(
+            client=cast(Any, self._client),
+            tools={tool.name: stub},
+            llm_node=_LLM_NODE,
+            bundle_ids=bundle_ids,
+            policy_ids=policy_ids,
+            provider_key=provider_key,
+            provider_name=provider_name,
+            public_keys=self._public_keys,
+            shadow_mode=False,
+        )
+        return lambda invocation: node({"tool_invocation": invocation})
+
+    def _local_block(self, tool: ToolSpec, text: str, content: str, latency_ms: float) -> Evaluation:
+        message = self._clean(content)
+        local = self._result(tool, "local_block", text, None, False, message, message, latency_ms)
+        return replace(local, layer="local")
 
     def _classify(
         self,

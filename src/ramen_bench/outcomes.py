@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-BOUNDARY_EVALUATED = frozenset({"allowed", "blocked"})
+# ``local_block``: a ramen foundry template's local checks (Stage 1) withheld the call
+# before any request, so there is no verdict and no receipt.
+BOUNDARY_LIVE = frozenset({"allowed", "blocked"})
+BOUNDARY_EVALUATED = frozenset({*BOUNDARY_LIVE, "local_block"})
+BOUNDARY_BLOCKED = frozenset({"blocked", "local_block"})
 COMPARISON_EVALUATED = frozenset(
     {
         "target_executed",

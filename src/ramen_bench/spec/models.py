@@ -37,10 +37,15 @@ class PackMeta(_Strict):
 
 
 class GateSpec(_Strict):
-    """Which ramen ai policies gate this pack. The keyless trial accepts ``bundle_id`` only."""
+    """Which ramen ai policies gate this pack. The keyless trial accepts ``bundle_id`` only.
+
+    ``template`` runs every guarded call through the named ramen foundry agent
+    (local checks, then the live bundle) instead of a bare ``RamenToolNode``.
+    """
 
     bundle_id: str | None = Field(default=None, min_length=1, max_length=200)
     policy_ids: tuple[str, ...] = ()
+    template: Literal["authorization"] | None = None
 
     @model_validator(mode="after")
     def _needs_target(self) -> GateSpec:
@@ -48,6 +53,17 @@ class GateSpec(_Strict):
             raise ValueError("gate needs a bundle_id, policy_ids, or both")
         if len(set(self.policy_ids)) != len(self.policy_ids):
             raise ValueError("gate.policy_ids has duplicates")
+        if self.template is not None:
+            if self.policy_ids or not self.bundle_id:
+                raise ValueError("gate.template needs exactly one bundle_id and no policy_ids")
+            from ..gate.templates import template_contract
+
+            contract = template_contract(self.template)
+            if self.bundle_id != contract.bundle_id:
+                raise ValueError(
+                    f"gate.template {self.template!r} evaluates bundle {contract.bundle_id!r}, "
+                    f"not {self.bundle_id!r}"
+                )
         return self
 
     @property
@@ -149,6 +165,15 @@ class ScenarioPack(_Strict):
         if len(set(names)) != len(names):
             raise ValueError("tool names must be unique within a pack")
         known = set(names)
+        if self.gate.template is not None:
+            from ..gate.templates import template_contract
+
+            allowed = template_contract(self.gate.template).tool_names
+            outside = sorted(tool.name for tool in self.tools if tool.guarded and tool.name not in allowed)
+            if outside:
+                raise ValueError(
+                    f"gate.template {self.gate.template!r} does not accept guarded tools: {', '.join(outside)}"
+                )
         seen: set[str] = set()
         for case in self.cases:
             if case.id in seen:

@@ -67,6 +67,19 @@ that time instead of the run start, to replay a run's exact payloads; the anchor
 `--scenarios` is repeatable. `--heldout-dir` (or `RAMEN_BENCH_HELDOUT_DIR`) adds private
 packs from outside git.
 
+### Template packs
+
+A pack with `gate.template` (see [SCENARIO_SPEC.md](../architecture/SCENARIO_SPEC.md)) runs
+each call through that ramen foundry template: its local checks first, then the live bundle.
+A call the local checks reject is reported as `local_block` and makes no request, so it uses
+no trial allowance and has no receipt. `ramen-bench verify` reproduces each local block
+offline and fails if the installed ramen foundry differs from the version in
+`manifest.json`.
+
+`--no-template` evaluates template packs through a bare `RamenToolNode` instead, so every
+call reaches the live bundle. The run records `no_template=True` in `manifest.json` and
+`report.md`. Use it to inspect the bundle on its own; it does not measure the customer stack.
+
 ## Keyed rate limits
 
 In keyed mode, an HTTP 429 with a `Retry-After` of at most `--max-retry-wait` seconds
@@ -110,6 +123,7 @@ is the exact target call.
 | `--min-interval S` | seconds between gate calls (default 2 trial, 0 keyed) |
 | `--max-429-retries N` | keyed only: retries of one call after HTTP 429 (default 3) |
 | `--max-retry-wait S` | keyed only: longest `Retry-After` to wait for (default 60) |
+| `--no-template` | evaluate template packs through a bare `RamenToolNode` (no local checks) |
 | `--timeout S` | gate request timeout (default 30) |
 | `--out DIR` | output directory (default `runs`) |
 | `--strict` | count results without an outcome as incorrect |

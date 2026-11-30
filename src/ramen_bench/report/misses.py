@@ -28,6 +28,12 @@ def render_misses(misses: Sequence[CaseResult]) -> list[str]:
         repeat = f" (repeat {result.repeat})" if result.repeat else ""
         actual = result.actual or result.outcome
         anchors = "; ".join(result.statutory_anchors) or "none"
+        if result.outcome == "local_block":
+            lines.append(
+                f"  {result.pack_id}/{result.case_id}{repeat}  expect {result.expect} -> block (local)"
+            )
+            lines.append(f"    local check: {result.reason or '(no reason returned)'}")
+            continue
         lines.append(
             f"  {result.pack_id}/{result.case_id}{repeat}  "
             f"expect {result.expect} -> {actual.lower()}  anchors: {anchors}"

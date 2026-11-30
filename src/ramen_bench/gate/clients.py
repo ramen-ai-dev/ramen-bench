@@ -7,6 +7,7 @@ and fails closed on any receipt that is not a verified ``trial_<uuid>`` receipt.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -36,12 +37,23 @@ class Capture:
 
 @dataclass
 class RecordingClient:
-    """Delegate to the real client and keep every evaluated text with its verdict or error."""
+    """Delegate to the real client and keep every evaluated text with its verdict or error.
+
+    ``before`` runs just before each real request (the gate's pacing), so a call
+    that never reaches ramen ai, such as a template's local block, is not paced.
+    ``paced_s`` totals the time spent in ``before``.
+    """
 
     inner: ComplianceClient
     captures: list[Capture] = field(default_factory=list)
+    before: Callable[[], None] | None = None
+    paced_s: float = 0.0
 
     def evaluate_compliance(self, input_text: str, **kwargs: Any) -> Any:
+        if self.before is not None:
+            started = time.perf_counter()
+            self.before()
+            self.paced_s += time.perf_counter() - started
         try:
             verdict = self.inner.evaluate_compliance(input_text, **kwargs)
         except BaseException as error:

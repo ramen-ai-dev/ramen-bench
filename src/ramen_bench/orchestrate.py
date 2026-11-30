@@ -63,6 +63,7 @@ class RunRequest:
     max_tokens: int = 1024
     max_turns: int = 3
     repeats: int = 1
+    no_template: bool = False
     environ: Mapping[str, str] | None = None
     options: dict[str, Any] = field(default_factory=dict)
 
@@ -198,7 +199,13 @@ def execute(
         echo(f"{result.pack_id}/{result.case_id}{arm}: {result.outcome}")
 
     notify = warn if warn is not None else (lambda line: print(line, file=sys.stderr))
-    gate = Gate(config, client=gate_client, public_keys=public_keys, notify=notify)
+    gate = Gate(
+        config,
+        client=gate_client,
+        public_keys=public_keys,
+        notify=notify,
+        use_templates=not request.no_template,
+    )
     try:
         if request.mode == "boundary":
             run_boundary(packs, gate, run_id=run_id, sink=sink, repeats=request.repeats, case_ids=case_ids)
@@ -231,6 +238,8 @@ def execute(
             options.update(repeats=request.repeats)
         if case_ids is not None:
             options.update(cases=sorted(case_ids))
+        if request.no_template:
+            options.update(no_template=True)
         manifest = build_manifest(
             run_id=run_id,
             mode=request.mode,
@@ -242,6 +251,7 @@ def execute(
             rate_limits=gate.rate_limit_summary(),
             time_anchor=anchor_record(anchor, source=anchor_source),
             boundary_misses=len(misses),
+            use_templates=not request.no_template,
         )
         card = finalize(run, manifest, [r.to_record() for r in results], strict=request.strict)
         for line in render_misses(misses):

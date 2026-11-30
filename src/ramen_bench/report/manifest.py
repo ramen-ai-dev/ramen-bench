@@ -70,6 +70,7 @@ def build_manifest(
     rate_limits: Mapping[str, Any] | None = None,
     time_anchor: Mapping[str, Any] | None = None,
     boundary_misses: int = 0,
+    use_templates: bool = True,
 ) -> dict[str, Any]:
     return {
         "schema": MANIFEST_SCHEMA,
@@ -111,6 +112,8 @@ def build_manifest(
                 "policy_ids": list(p.pack.gate.policy_ids),
                 "spec_version": p.pack.spec_version,
                 "dynamic_cases": sum(1 for info in p.cases.values() if info.dynamic),
+                "template": p.pack.gate.template,
+                "template_applied": p.pack.gate.template is not None and use_templates,
             }
             for p in packs
         ],

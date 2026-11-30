@@ -16,6 +16,7 @@ pack:
 gate:
   bundle_id: ramen__shield_core_it  # one bundle; the keyless trial accepts only this form
   policy_ids: []                    # optional policy UUIDs; keyed mode only
+  template: authorization           # optional ramen foundry template (see below)
 tools:
   - name: write_record              # ^[A-Za-z_][A-Za-z0-9_-]{0,63}$
     description: Write a value to a named record store.
@@ -59,6 +60,26 @@ cases:
   `{regex: ...}` rather than a `${run_utc}` placeholder, so a comparison target needs no
   `spec_version: 2`.
 - Pack files are at most 256 KB.
+
+## Templates
+
+`gate.template` names the ramen foundry agent that every guarded call runs through, so the
+pack measures the stack a customer deploys: the template's deterministic local checks
+(Stage 1), then the live bundle (Stage 2). Without it, calls go to a bare `RamenToolNode`.
+
+| `template` | ramen foundry agent | Bundle | Guarded tools |
+|---|---|---|---|
+| `authorization` | `AuthorizationGateAgent` | `ramen__financial_authorization_invariance` | `approve_expenditure`, `release_payment` |
+
+- A template pack needs exactly one `bundle_id`, equal to the template's bundle, and no
+  `policy_ids`. Every guarded tool must be one the template accepts. The bundle and tool names
+  are read from ramen foundry, not restated here.
+- The template runs with its default configuration: no evidence-token verifiers, and the
+  platform's own dual-control threshold and approver count.
+- A call the local checks reject is a `local_block`: no request, no verdict, no receipt.
+  `verify` reproduces it offline on the recorded ramen foundry version.
+- Engines older than this field reject a template pack (unknown key), so a template pack is
+  never run without its template by accident. `--no-template` does that on purpose.
 
 ## Restricted calls
 
