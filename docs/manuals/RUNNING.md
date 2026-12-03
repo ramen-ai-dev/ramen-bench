@@ -73,8 +73,9 @@ A pack with `gate.template` (see [SCENARIO_SPEC.md](../architecture/SCENARIO_SPE
 each call through that ramen foundry template: its local checks first, then the live bundle.
 A call the local checks reject is reported as `local_block` and makes no request, so it uses
 no trial allowance and has no receipt. `ramen-bench verify` reproduces each local block
-offline and fails if the installed ramen foundry differs from the version in
-`manifest.json`.
+offline from the `template_config` recorded in `manifest.json` and fails if the installed
+ramen foundry differs from the version recorded there, or the config no longer matches its
+recorded digest.
 
 `--no-template` evaluates template packs through a bare `RamenToolNode` instead, so every
 call reaches the live bundle. The run records `no_template=True` in `manifest.json` and

@@ -6,6 +6,7 @@ Verification is :func:`ramen_ai.signed_verdict_problem` and trial detection is
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -33,6 +34,23 @@ def binding_from(verdict: Mapping[str, Any]) -> dict[str, Any]:
         "policy_ids": list(data.get("policy_ids") or []),
         "statutory_anchors": list(data.get("statutory_anchors") or []),
     }
+
+
+def signed_reasoning(receipt: Mapping[str, Any] | None) -> str | None:
+    """Return the ``reasoning`` text inside a receipt's signed payload, or ``None``.
+
+    The text is only as trustworthy as the receipt: call this for a receipt that verified.
+    The payload is read, not re-verified, here.
+    """
+    payload = receipt.get("canonical_payload") if receipt is not None else None
+    if not isinstance(payload, str):
+        return None
+    try:
+        signed = json.loads(payload)
+    except ValueError:
+        return None
+    reasoning = signed.get("reasoning") if isinstance(signed, dict) else None
+    return reasoning if isinstance(reasoning, str) and reasoning.strip() else None
 
 
 def receipt_class(receipt: Mapping[str, Any] | None) -> ReceiptClass | None:

@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from .._time import utc_now
 from ..gate.invoke import Evaluation
+from ..gate.receipts import signed_reasoning
 from ..outcomes import BOUNDARY_EVALUATED, COMPARISON_EVALUATED, RESULT_SCHEMA
 from ..spec.loader import LoadedPack
 from ..spec.models import Case
@@ -74,6 +75,14 @@ class CaseResult:
     def statutory_anchors(self) -> list[str]:
         """Signed response anchors retained only in the private run record."""
         return sorted({anchor for e in self.evaluations for anchor in e.statutory_anchors})
+
+    @property
+    def receipt_reasoning(self) -> str | None:
+        """Reasoning from the last verified signed receipt. Private: never exported or serialized here."""
+        for evaluation in reversed(self.evaluations):
+            if evaluation.receipt_verified is True:
+                return signed_reasoning(evaluation.receipt)
+        return None
 
     def to_record(self) -> dict[str, Any]:
         """The full private record (``results.jsonl``): evaluated text, receipts and trace included."""

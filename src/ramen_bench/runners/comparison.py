@@ -123,6 +123,7 @@ class _Arm:
                 policy_ids=list(self.pack.gate.policy_ids) or None,
                 call_id=f"{self.case.id}.{turn}.{call.id}",
                 template=self.pack.gate.template,
+                template_config=self.pack.gate.template_config,
             )
             self.evaluations.append(evaluation)
             executed, message, gate_outcome = evaluation.executed, evaluation.tool_message, evaluation.outcome

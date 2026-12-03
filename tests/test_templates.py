@@ -159,7 +159,7 @@ def test_contract_comes_from_ramen_foundry() -> None:
 @pytest.mark.parametrize(
     ("gate", "tools", "message"),
     [
-        ({"template": "eligibility"}, [TOOL], "template"),
+        ({"template": "industrial"}, [TOOL], "template"),
         ({"bundle_id": "ramen__shield_core_it"}, [TOOL], "evaluates bundle"),
         ({"policy_ids": ["p-1"]}, [TOOL], "no policy_ids"),
         ({}, [{**TOOL, "name": "drop_database"}], "does not accept guarded tools"),

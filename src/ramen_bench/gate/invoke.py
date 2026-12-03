@@ -179,6 +179,7 @@ class Gate:
         policy_ids: list[str] | None,
         call_id: str,
         template: str | None = None,
+        template_config: Mapping[str, Any] | None = None,
     ) -> Evaluation:
         text = evaluated_text(tool.name, arguments)
         applied = template if self.use_templates else None
@@ -188,7 +189,14 @@ class Gate:
             return replace(refused, template=applied)
         ran: list[Mapping[str, Any]] = []
         try:
-            call = self._caller(tool, ran, bundle_ids=bundle_ids, policy_ids=policy_ids, template=applied)
+            call = self._caller(
+                tool,
+                ran,
+                bundle_ids=bundle_ids,
+                policy_ids=policy_ids,
+                template=applied,
+                template_config=template_config,
+            )
         except Exception as error:
             reason = self._clean(f"the gate could not be set up; tool was not executed: {error}")
             failed_setup = self._result(tool, "error", text, None, False, reason, reason, 0.0)
@@ -256,6 +264,7 @@ class Gate:
         bundle_ids: list[str] | None,
         policy_ids: list[str] | None,
         template: str | None,
+        template_config: Mapping[str, Any] | None = None,
     ) -> Callable[[ToolInvocation], Any]:
         """Return a function that runs one invocation through the node or the template's agent."""
         provider = self.config.mode == "keyed" and self.config.provider_name is not None
@@ -269,6 +278,7 @@ class Gate:
                 tools={tool.name: stub},
                 provider_key=provider_key,
                 provider_name=provider_name,
+                config=template_config,
             )
 
             def through_agent(invocation: ToolInvocation) -> Any:

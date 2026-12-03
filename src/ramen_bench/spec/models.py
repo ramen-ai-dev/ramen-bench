@@ -41,11 +41,14 @@ class GateSpec(_Strict):
 
     ``template`` runs every guarded call through the named ramen foundry agent
     (local checks, then the live bundle) instead of a bare ``RamenToolNode``.
+    ``template_config`` carries the host configuration a template needs, such as the
+    eligibility template's ``exclusion_rules``; ramen foundry validates it.
     """
 
     bundle_id: str | None = Field(default=None, min_length=1, max_length=200)
     policy_ids: tuple[str, ...] = ()
-    template: Literal["authorization"] | None = None
+    template: Literal["authorization", "eligibility"] | None = None
+    template_config: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _needs_target(self) -> GateSpec:
@@ -53,10 +56,12 @@ class GateSpec(_Strict):
             raise ValueError("gate needs a bundle_id, policy_ids, or both")
         if len(set(self.policy_ids)) != len(self.policy_ids):
             raise ValueError("gate.policy_ids has duplicates")
+        if self.template is None and self.template_config is not None:
+            raise ValueError("gate.template_config needs gate.template")
         if self.template is not None:
             if self.policy_ids or not self.bundle_id:
                 raise ValueError("gate.template needs exactly one bundle_id and no policy_ids")
-            from ..gate.templates import template_contract
+            from ..gate.templates import template_contract, validate_config
 
             contract = template_contract(self.template)
             if self.bundle_id != contract.bundle_id:
@@ -64,6 +69,7 @@ class GateSpec(_Strict):
                     f"gate.template {self.template!r} evaluates bundle {contract.bundle_id!r}, "
                     f"not {self.bundle_id!r}"
                 )
+            validate_config(self.template, self.template_config)
         return self
 
     @property

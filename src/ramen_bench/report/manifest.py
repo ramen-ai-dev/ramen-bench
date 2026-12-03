@@ -13,6 +13,7 @@ from typing import Any
 from .._time import utc_now
 from .._version import __version__
 from ..gate.config import GateConfig
+from ..gate.templates import canonical_config, config_digest
 from ..scoring.scorecard import SCORING_VERSION
 from ..spec.loader import LoadedPack
 
@@ -57,6 +58,14 @@ def engine_git_revision() -> dict[str, Any] | None:
     return {"commit": sha, "dirty": bool(dirty)} if sha else None
 
 
+def _template_config(pack: LoadedPack) -> dict[str, Any] | None:
+    """The pack's template configuration as ramen foundry validates it, for offline reproduction."""
+    gate = pack.pack.gate
+    if gate.template is None or not gate.template_config:
+        return None
+    return canonical_config(gate.template, gate.template_config)
+
+
 def build_manifest(
     *,
     run_id: str,
@@ -70,8 +79,10 @@ def build_manifest(
     rate_limits: Mapping[str, Any] | None = None,
     time_anchor: Mapping[str, Any] | None = None,
     boundary_misses: int = 0,
+    split_verdicts: int = 0,
     use_templates: bool = True,
 ) -> dict[str, Any]:
+    configs = {p.pack_id: _template_config(p) for p in packs}
     return {
         "schema": MANIFEST_SCHEMA,
         "run_id": run_id,
@@ -100,6 +111,7 @@ def build_manifest(
         "gate_rate_limits": dict(rate_limits) if rate_limits is not None else None,
         "time_anchor": dict(time_anchor) if time_anchor is not None else None,
         "boundary_misses": boundary_misses,
+        "split_verdicts": split_verdicts,
         "packs": [
             {
                 "pack_id": p.pack_id,
@@ -114,6 +126,8 @@ def build_manifest(
                 "dynamic_cases": sum(1 for info in p.cases.values() if info.dynamic),
                 "template": p.pack.gate.template,
                 "template_applied": p.pack.gate.template is not None and use_templates,
+                "template_config": configs[p.pack_id],
+                "template_config_sha256": config_digest(configs[p.pack_id]),
             }
             for p in packs
         ],

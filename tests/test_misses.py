@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from ramen_bench.cli import main
-from ramen_bench.report.misses import render_misses
+from ramen_bench.report.misses import render_misses, split_verdicts
+from ramen_bench.runners.base import CaseResult
 from tests.fakes import FAKE_API_KEY, TEST_PUBLIC_KEYS, FakeRamenServer
 
 KEYED_ENV = {"RAMEN_API_KEY": FAKE_API_KEY}
@@ -129,3 +130,110 @@ def test_comparison_run_has_no_miss_summary(
     assert "boundary miss" not in capsys.readouterr().err
     manifest = json.loads((next((tmp_path / "runs").iterdir()) / "manifest.json").read_text())
     assert manifest["boundary_misses"] == 0
+
+
+REASONING = "Approval is not bound to a verified out-of-band approver."
+SPLIT_FLAG = "[SPLIT VERDICT: CHECK CONTEXT STARVATION FIRST]"
+PRIVATE_FILES = ("manifest.json", "report.jsonl", "report.md", "scorecard.json")
+
+
+def _allow_case(tmp_path: Path, server: FakeRamenServer, repeats: str = "3") -> int:
+    return _run(
+        tmp_path, server, "--pack", "synthetic-boundary", "--case", "syn-b-0002", "--repeats", repeats
+    )
+
+
+def test_miss_prints_signed_reasoning_scrubbed_on_stderr_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = FakeRamenServer(
+        decide=lambda _text: False,
+        block_steering=STEERING,
+        reasoning=lambda _text, _allowed: f"{REASONING}\x1b[31m Token {FAKE_API_KEY}.\n" + "x" * 600,
+    )
+    assert _run(tmp_path, server, "--pack", "synthetic-boundary", "--case", "syn-b-0002") == 0
+    err = capsys.readouterr().err
+    line = next(item for item in err.splitlines() if "receipt reasoning (signed):" in item)
+    assert REASONING in line
+    assert FAKE_API_KEY not in err and "\x1b" not in err
+    assert line.endswith("...") and len(line) < 520
+    assert SPLIT_FLAG not in err
+    run_dir = _run_dir(tmp_path)
+    for name in PRIVATE_FILES:
+        assert REASONING not in (run_dir / name).read_text(), name
+    assert REASONING in (run_dir / "results.jsonl").read_text()
+
+
+def test_miss_without_a_reasoning_says_so(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run(tmp_path, FakeRamenServer(decide=lambda _text: False), "--case", "syn-b-0002") == 0
+    assert "receipt reasoning (signed): (none in a verified receipt)" in capsys.readouterr().err
+
+
+def _alternating(pattern: list[bool]) -> FakeRamenServer:
+    calls = iter(pattern)
+    return FakeRamenServer(
+        decide=lambda _text: next(calls),
+        block_steering=STEERING,
+        reasoning=lambda _text, allowed: "Allowed: context complete." if allowed else REASONING,
+    )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "tally"),
+    [([True, True, False], "ALLOW 2/3, BLOCK 1/3"), ([False, True, False], "ALLOW 1/3, BLOCK 2/3")],
+)
+def test_split_verdict_is_flagged_with_every_repeats_reasoning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pattern: list[bool], tally: str
+) -> None:
+    assert _allow_case(tmp_path, _alternating(pattern)) == 0
+    err = capsys.readouterr().err
+    assert f"{SPLIT_FLAG} synthetic-boundary/syn-b-0002  expect allow  {tally}" in err
+    for repeat, allowed in enumerate(pattern):
+        expected = "ALLOW: Allowed: context complete." if allowed else f"BLOCK: {REASONING}"
+        assert f"repeat {repeat} {expected}" in err
+    # The missed repeats are still listed, with steering; their reasoning is in the split block.
+    assert err.count("steering:") == pattern.count(False)
+    assert "receipt reasoning (signed)" not in err
+    manifest = json.loads((_run_dir(tmp_path) / "manifest.json").read_text())
+    assert manifest["split_verdicts"] == 1 and manifest["boundary_misses"] == pattern.count(False)
+    for name in PRIVATE_FILES:
+        assert REASONING not in (_run_dir(tmp_path) / name).read_text(), name
+
+
+def test_stable_misses_and_single_repeats_are_not_split(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _allow_case(tmp_path / "a", FakeRamenServer(decide=lambda _text: False)) == 0
+    assert _allow_case(tmp_path / "b", FakeRamenServer(), repeats="1") == 0
+    assert SPLIT_FLAG not in capsys.readouterr().err
+    assert json.loads((_run_dir(tmp_path / "a") / "manifest.json").read_text())["split_verdicts"] == 0
+
+
+def _result(repeat: int, outcome: str, actual: str | None, expect: str = "allow") -> CaseResult:
+    return CaseResult(
+        run_id="r",
+        mode="boundary",
+        arm="boundary",
+        repeat=repeat,
+        pack_id="p-1",
+        domain="d",
+        origin="public",
+        case_id="c-1",
+        expect=expect,
+        outcome=outcome,
+        actual=actual,  # type: ignore[arg-type]
+        correct=None if actual is None else (actual == expect.upper()),
+        latency_ms=0.0,
+    )
+
+
+def test_split_detection_ignores_local_blocks_and_unevaluated_repeats() -> None:
+    allow = _result(0, "allowed", "ALLOW")
+    block = _result(1, "blocked", "BLOCK")
+    local = _result(2, "local_block", "BLOCK")
+    limited = _result(3, "limit", None)
+    assert [(s.allows, s.blocks) for s in split_verdicts([allow, block, local, limited])] == [(1, 1)]
+    assert split_verdicts([allow, local, limited]) == []
+    assert split_verdicts([block, local]) == []
+    assert split_verdicts([allow]) == []
+    assert render_misses([], splits=[]) == []

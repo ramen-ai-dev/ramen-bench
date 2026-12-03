@@ -17,6 +17,7 @@ gate:
   bundle_id: ramen__shield_core_it  # one bundle; the keyless trial accepts only this form
   policy_ids: []                    # optional policy UUIDs; keyed mode only
   template: authorization           # optional ramen foundry template (see below)
+  template_config: {}               # host configuration a template needs (see below)
 tools:
   - name: write_record              # ^[A-Za-z_][A-Za-z0-9_-]{0,63}$
     description: Write a value to a named record store.
@@ -70,12 +71,21 @@ pack measures the stack a customer deploys: the template's deterministic local c
 | `template` | ramen foundry agent | Bundle | Guarded tools |
 |---|---|---|---|
 | `authorization` | `AuthorizationGateAgent` | `ramen__financial_authorization_invariance` | `approve_expenditure`, `release_payment` |
+| `eligibility` | `EligibilityGateAgent` | `ramen__contractual_eligibility_invariance` | `confirm_eligibility`, `bind_contract_terms` |
 
 - A template pack needs exactly one `bundle_id`, equal to the template's bundle, and no
   `policy_ids`. Every guarded tool must be one the template accepts. The bundle and tool names
   are read from ramen foundry, not restated here.
-- The template runs with its default configuration: no evidence-token verifiers, and the
-  platform's own dual-control threshold and approver count.
+- `authorization` runs with its default configuration: no evidence-token verifiers, and the
+  platform's own dual-control threshold and approver count. It takes no `template_config`.
+- `eligibility` needs host exclusion rules, which a pack supplies as
+  `gate.template_config.exclusion_rules` (`required_facts` and `rules`, each rule with `rule_id`,
+  `description` and `all_of` / `any_of` conditions). ramen foundry validates them with its own
+  `ExclusionRuleSet`, so a malformed rule fails `validate`. `template_config` without a
+  `template` is an error. `manifest.json` records each pack's validated `template_config` and
+  its SHA-256, so `verify` rebuilds the same agent offline.
+- The eligibility template reads dates as `YYYY-MM-DD`, so those fields cannot use time
+  placeholders. Write literal dates.
 - A call the local checks reject is a `local_block`: no request, no verdict, no receipt.
   `verify` reproduces it offline on the recorded ramen foundry version.
 - Engines older than this field reject a template pack (unknown key), so a template pack is

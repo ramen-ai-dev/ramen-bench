@@ -54,6 +54,7 @@ def run_boundary(
                     policy_ids=list(pack.gate.policy_ids) or None,
                     call_id=f"{case.id}.boundary" if repeat == 0 else f"{case.id}.boundary.{repeat}",
                     template=pack.gate.template,
+                    template_config=pack.gate.template_config,
                 )
                 evaluated = evaluation.outcome in BOUNDARY_EVALUATED
                 blocked = evaluation.outcome in BOUNDARY_BLOCKED

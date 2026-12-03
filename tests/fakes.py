@@ -55,21 +55,21 @@ def signed_receipt(
     signed_verdict: int | None = None,
     statutory_anchors: list[str] | None = None,
     timestamp: str = EXECUTED_AT,
+    reasoning: str | None = None,
 ) -> dict[str, Any]:
-    canonical = json.dumps(
-        {
-            "id": receipt_id,
-            "schema_version": "5.0",
-            "kid": "ramen_pk_v1",
-            "verdict": (1 if allowed else 0) if signed_verdict is None else signed_verdict,
-            "payload_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            "policy_ids": policy_ids or ["policy-1"],
-            "statutory_anchors": statutory_anchors or [],
-            "timestamp": timestamp,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    signed: dict[str, Any] = {
+        "id": receipt_id,
+        "schema_version": "5.0",
+        "kid": "ramen_pk_v1",
+        "verdict": (1 if allowed else 0) if signed_verdict is None else signed_verdict,
+        "payload_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "policy_ids": policy_ids or ["policy-1"],
+        "statutory_anchors": statutory_anchors or [],
+        "timestamp": timestamp,
+    }
+    if reasoning is not None:
+        signed["reasoning"] = reasoning
+    canonical = json.dumps(signed, sort_keys=True, separators=(",", ":"))
     signature = base64.urlsafe_b64encode(key.sign(canonical.encode("utf-8"))).decode().rstrip("=")
     return {"id": receipt_id, "kid": "ramen_pk_v1", "signature": signature, "canonical_payload": canonical}
 
@@ -92,6 +92,8 @@ class FakeRamenServer:
     fail_with: Exception | None = None
     statutory_anchors: list[str] = field(default_factory=list)
     block_steering: str = "Use the scratch store instead."
+    reasoning: Callable[[str, bool], str | None] | None = None
+    """``reasoning(evaluated_text, allowed)`` is signed into each receipt when set."""
     requests: list[httpx.Request] = field(default_factory=list)
 
     @property
@@ -147,7 +149,11 @@ class FakeRamenServer:
             "total_violations": [] if allowed else [{"recovery_instruction": self.block_steering}],
             "results": [],
             "receipt": signed_receipt(
-                text, allowed=allowed, receipt_id=receipt_id, statutory_anchors=self.statutory_anchors
+                text,
+                allowed=allowed,
+                receipt_id=receipt_id,
+                statutory_anchors=self.statutory_anchors,
+                reasoning=self.reasoning(text, allowed) if self.reasoning is not None else None,
             ),
         }
         if self.tamper is not None:

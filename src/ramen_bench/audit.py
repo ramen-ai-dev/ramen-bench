@@ -15,6 +15,9 @@ checks withheld the call before any request. It is reproduced instead. The
 recorded call is run through the same template again with a client that refuses
 every request; the entry holds only if the template blocks it locally again. The
 installed ramen foundry must be the version the run recorded in ``manifest.json``.
+A template that takes host configuration (the eligibility template's exclusion
+rules) is rebuilt from the ``template_config`` the manifest records for the pack,
+and that config must still match its recorded digest.
 """
 
 from __future__ import annotations
@@ -68,23 +71,36 @@ def _installed_foundry() -> str | None:
         return None
 
 
-def _recorded_foundry(results: Path) -> tuple[str | None, str | None]:
-    """Return the ramen foundry version recorded next to ``results``, or a problem."""
-    manifest = results.parent / MANIFEST_NAME
+def _load_manifest(results: Path) -> dict[str, Any] | None:
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data = json.loads((results.parent / MANIFEST_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _recorded_foundry(manifest: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    """Return the ramen foundry version recorded in ``manifest``, or a problem."""
+    if manifest is None:
         return (
             None,
             f"{MANIFEST_NAME} is missing or unreadable; local blocks need the recorded ramen foundry version",
         )
-    recorded = (data.get("dependencies") or {}).get("ramen-foundry") if isinstance(data, dict) else None
+    recorded = (manifest.get("dependencies") or {}).get("ramen-foundry")
     if not isinstance(recorded, str) or not recorded:
         return None, f"{MANIFEST_NAME} records no ramen foundry version"
     return recorded, None
 
 
-def _reproduce(template: str, text: str) -> str | None:
+def _pack_config(manifest: Mapping[str, Any] | None, pack_id: object) -> tuple[Any, str | None]:
+    """Return the ``template_config`` the manifest records for ``pack_id`` and its digest."""
+    for pack in (manifest or {}).get("packs") or []:
+        if isinstance(pack, dict) and pack.get("pack_id") == pack_id:
+            return pack.get("template_config"), pack.get("template_config_sha256")
+    return None, None
+
+
+def _reproduce(template: str, text: str, config: Mapping[str, Any] | None = None) -> str | None:
     """Run the recorded call through ``template`` offline. Return a problem, or ``None`` if it blocks locally."""
     from langchain_core.tools import StructuredTool
 
@@ -111,7 +127,7 @@ def _reproduce(template: str, text: str) -> str | None:
             description="offline verification stub",
             args_schema={"type": "object", "properties": {}},
         )
-        agent = build_agent(template, client=client, tools={tool_name: tool})
+        agent = build_agent(template, client=client, tools={tool_name: tool}, config=config)
         agent.execute(tool_name, arguments, tool_call_id="offline-verification")
     except TemplateError as error:
         return str(error)
@@ -122,7 +138,9 @@ def _reproduce(template: str, text: str) -> str | None:
     return None
 
 
-def _local_problem(evaluation: Mapping[str, Any]) -> str | None:
+def _local_problem(
+    evaluation: Mapping[str, Any], config: Mapping[str, Any] | None = None, digest: str | None = None
+) -> str | None:
     if evaluation.get("verdict") is not None or evaluation.get("receipt") is not None:
         return "a local block carries a verdict or receipt"
     if evaluation.get("executed") is not False or evaluation.get("layer") != "local":
@@ -133,7 +151,16 @@ def _local_problem(evaluation: Mapping[str, Any]) -> str | None:
         return "a local block records no template"
     if not isinstance(text, str):
         return "evaluated_text is missing"
-    return _reproduce(template, text)
+    if config is not None:
+        from .gate.templates import TemplateError, canonical_config, config_digest
+
+        try:
+            canonical = canonical_config(template, config)
+        except TemplateError as error:
+            return f"the recorded template_config is invalid: {error}"
+        if digest is None or config_digest(canonical) != digest:
+            return "the recorded template_config does not match its recorded digest"
+    return _reproduce(template, text, config)
 
 
 def verify_results_file(
@@ -146,6 +173,7 @@ def verify_results_file(
     results = Path(path)
     foundry_checked = False
     foundry_problem: str | None = None
+    manifest = _load_manifest(results)
     with open(results, encoding="utf-8") as handle:
         for number, raw in enumerate(handle, start=1):
             if not raw.strip():
@@ -165,14 +193,15 @@ def verify_results_file(
                     report.local_records += 1
                     if not foundry_checked:
                         foundry_checked = True
-                        recorded, foundry_problem = _recorded_foundry(results)
+                        recorded, foundry_problem = _recorded_foundry(manifest)
                         installed = _installed_foundry()
                         if foundry_problem is None and recorded != installed:
                             foundry_problem = (
                                 f"the run recorded ramen foundry {recorded}, but {installed} is installed; "
                                 "local blocks reproduce only on the recorded version"
                             )
-                    problem = foundry_problem or _local_problem(evaluation)
+                    config, digest = _pack_config(manifest, entry.get("pack_id"))
+                    problem = foundry_problem or _local_problem(evaluation, config, digest)
                     if problem is not None:
                         report.problems.append(f"{where}: {problem}")
                     else:

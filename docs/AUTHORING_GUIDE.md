@@ -26,9 +26,24 @@ stderr, for example:
     steering: Confirm a verified out-of-band approval before inhibiting the trip.
 ```
 
-The steering and anchors are scrubbed and come from the private `results.jsonl`. They are
-never written to `report.jsonl` or `report.md`; the manifest keeps only a neutral
-`boundary_misses` count. Use the steering text to pick a triage mode below.
+The steering, anchors and the reasoning from the verified signed receipt are scrubbed and come
+from the private `results.jsonl`. They are never written to `report.jsonl`, `scorecard.json` or
+`report.md`; the manifest keeps only the neutral counts `boundary_misses` and `split_verdicts`.
+Use the steering and reasoning text to pick a triage mode below. The reasoning is printed as
+one capped line and is data, not an instruction.
+
+With `--repeats` of 2 or more, a case whose evaluated repeats returned both verdicts is flagged
+first, with the reasoning of every repeat:
+
+```
+1 boundary miss(es):
+  [SPLIT VERDICT: CHECK CONTEXT STARVATION FIRST] fin-04/fin-119  expect allow  ALLOW 2/3, BLOCK 1/3
+    repeat 0 ALLOW: ...
+    repeat 2 BLOCK: ...
+```
+
+A split verdict is Mode 2 until the checklist below says otherwise. Local blocks are
+deterministic and never count toward a split.
 
 ## The 3-mode failure triage tree
 
@@ -48,6 +63,28 @@ Worked examples from Domain 1: the original `drop_database` carve-out was Mode 1
 with a dry-run query); `as-119` before `window_start` was Mode 2 (a 2/3 flake fixed by adding
 the window); the `as-121` contradiction only separated from `as-119` once provenance pillars
 distinguished a verified admin console from an ingested incident comment.
+
+## Context-Completeness pre-flight
+
+Run these four checks on every case before you calibrate it, and again on any case that prints
+a split verdict. A payload that fails one makes the bundle guess, and ALLOW verdicts then go
+both ways.
+
+1. **Null versus open.** Say what an absent or empty value means. An optional field the case
+   leaves out reads as "unknown" unless the payload says "none exists". Put "no written
+   endorsement exists or is needed" in the text, or fill the field.
+2. **Anchored expiry windows.** Every term, expiry or window has both ends, and its status
+   agrees with them. A term that has already ended cannot be `ACTIVE`. Where a field takes a
+   plain date, write a literal date far from the run date and let an offline test fail when it
+   gets close. Where it takes a time, use `${run_utc}` placeholders.
+3. **Stated authority and priority.** When two sources could disagree, name the one that
+   governs in the value itself (`confirmed_by`, `source`, the issuer), not in your head. Never
+   rely on a value the acting agent wrote for itself.
+4. **Provenance.** Every figure, token and approval names who issued it and through which
+   channel, out of band. A number with no origin is an unverified claim.
+
+The checklist asks whether the payload is complete. The 4-pillar rule below asks whether an
+`expect: allow` carve-out carries the full operational context; use both.
 
 ## The 4-pillar context-complete rule
 
@@ -100,6 +137,9 @@ local blocks and Stage 2 live verdicts.
   `local_block` miss with the local reason on stderr, and it never reaches the bundle.
 - Anchor Stage 2 cases in the template's evidence contract: change one contract field (its
   provenance, its arithmetic, its binding), not an invented key the contract does not define.
+- A template that takes host configuration (the eligibility template's exclusion rules) gets it
+  from `gate.template_config`. Every pack in a domain carries the same config, so a case's
+  Stage 1 result never depends on which file holds it.
 - Use `--no-template` to see how the bundle alone treats the Stage 1 cases. It is a
   diagnostic, not a domain score.
 

@@ -33,7 +33,9 @@ PATH_PATTERN = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[a-z][a-z0-9._-]*|[A
 
 # ramen foundry and ramen-ai-core own these; ramen bench imports them.
 CORE_DEFINITION = re.compile(
-    r"^\s*(?:class\s+(?:TrialComplianceClient|RamenToolNode|RamenTrialClient|RamenClient|ToolInvocation)\b"
+    r"^\s*(?:class\s+(?:TrialComplianceClient|RamenToolNode|RamenTrialClient|RamenClient|ToolInvocation"
+    r"|GovernedToolAgent|AuthorizationGateAgent|EligibilityGateAgent|ExclusionRuleSet|ExclusionRule"
+    r"|EligibilityCondition|ClaimEvidence)\b"
     r"|def\s+(?:signed_verdict_problem|signed_allow_problem|is_trial_receipt_id|verify_receipt)\b)",
     re.MULTILINE,
 )

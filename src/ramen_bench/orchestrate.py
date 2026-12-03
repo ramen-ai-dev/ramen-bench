@@ -117,7 +117,7 @@ def execute(
     from .models.base import ModelError
     from .models.registry import ModelConfigError, build_model_runner
     from .report.manifest import build_manifest
-    from .report.misses import boundary_misses, render_misses
+    from .report.misses import boundary_misses, render_misses, split_verdicts
     from .runners.base import CaseResult
     from .runners.boundary import run_boundary
     from .runners.comparison import run_comparison
@@ -231,6 +231,7 @@ def execute(
                 {str(t["model"]) for r in results for t in r.trace if t.get("model")}
             )
         misses = boundary_misses(results)
+        splits = split_verdicts(results)
         options: dict[str, Any] = {"strict": request.strict, **request.options}
         if request.mode == "comparison":
             options.update(max_turns=request.max_turns, repeats=request.repeats)
@@ -251,10 +252,11 @@ def execute(
             rate_limits=gate.rate_limit_summary(),
             time_anchor=anchor_record(anchor, source=anchor_source),
             boundary_misses=len(misses),
+            split_verdicts=len(splits),
             use_templates=not request.no_template,
         )
         card = finalize(run, manifest, [r.to_record() for r in results], strict=request.strict)
-        for line in render_misses(misses):
+        for line in render_misses(misses, splits=splits, secrets=secrets):
             notify(line)
     return RunSummary(
         run_dir=run.path,
