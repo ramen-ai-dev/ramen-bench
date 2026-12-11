@@ -20,9 +20,12 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
-TEMPLATE_NAMES = ("authorization", "eligibility")
+TEMPLATE_NAMES = ("authorization", "eligibility", "ledger_spend", "banking")
+STATEFUL_TEMPLATES = frozenset({"ledger_spend", "banking"})
+"""Templates whose gate reads a ledger; each case supplies its ``ledger_seed``."""
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,10 @@ class TemplateContract:
     tool_names: frozenset[str]
     config_keys: frozenset[str] = frozenset()
     """The ``gate.template_config`` keys the template needs. Empty when it takes no configuration."""
+
+    @property
+    def stateful(self) -> bool:
+        return self.name in STATEFUL_TEMPLATES
 
 
 class TemplateError(ValueError):
@@ -103,9 +110,49 @@ def _eligibility() -> tuple[TemplateContract, Factory]:
     return contract, factory
 
 
+def _stateful_factory(name: str) -> Factory:
+    from .stateful import StatefulAgent
+
+    def factory(*, config: Mapping[str, Any] | None, **kwargs: Any) -> Any:
+        return StatefulAgent(name, config=config, **kwargs)
+
+    return factory
+
+
+def _ledger_spend() -> tuple[TemplateContract, Factory]:
+    from ramen_foundry.fintech.spend_gate import TOOL_NAME
+    from ramen_foundry.templates.authorization import AUTHORIZATION_GATE_BUNDLE_ID
+
+    contract = TemplateContract(
+        name="ledger_spend",
+        agent_class="LedgerSpendGate",
+        bundle_id=AUTHORIZATION_GATE_BUNDLE_ID,
+        tool_names=frozenset({TOOL_NAME}),
+    )
+    return contract, _stateful_factory("ledger_spend")
+
+
+def _banking() -> tuple[TemplateContract, Factory]:
+    from ramen_foundry.templates.fintech import (
+        COMMERCIAL_LENDING_TOOL_NAMES,
+        FINTECH_BANKING_INVARIANCE_BUNDLE_ID,
+    )
+
+    contract = TemplateContract(
+        name="banking",
+        agent_class="WireExecutionGate, CreditAdverseActionGate",
+        bundle_id=FINTECH_BANKING_INVARIANCE_BUNDLE_ID,
+        tool_names=frozenset(COMMERCIAL_LENDING_TOOL_NAMES),
+        config_keys=frozenset({"reason_catalog", "prohibited_attributes"}),
+    )
+    return contract, _stateful_factory("banking")
+
+
 _REGISTRY: dict[str, Callable[[], tuple[TemplateContract, Factory]]] = {
     "authorization": _authorization,
     "eligibility": _eligibility,
+    "ledger_spend": _ledger_spend,
+    "banking": _banking,
 }
 
 
@@ -130,6 +177,21 @@ def validate_config(name: str, config: Mapping[str, Any] | None) -> None:
         raise TemplateError(f"gate.template {name!r} needs template_config with exactly: {wanted}")
     if name == "eligibility":
         _exclusion_rules(config)
+    if name == "banking":
+        _banking_policy(config)
+
+
+def _banking_policy(config: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    """Validate the reason catalog and prohibited list with ramen foundry's own policy builder."""
+    from ramen_foundry.fintech.banking_evidence import build_notice_policy
+
+    assert config is not None
+    catalog, prohibited = config["reason_catalog"], config["prohibited_attributes"]
+    try:
+        build_notice_policy(catalog, prohibited)
+    except (TypeError, ValueError) as error:
+        raise TemplateError(f"template_config is invalid: {error}") from None
+    return {"reason_catalog": list(catalog), "prohibited_attributes": list(prohibited)}
 
 
 def canonical_config(name: str, config: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -140,6 +202,8 @@ def canonical_config(name: str, config: Mapping[str, Any] | None) -> dict[str, A
     if name == "eligibility":
         rules = _exclusion_rules(config)
         return {"exclusion_rules": rules.model_dump(mode="json")}
+    if name == "banking":
+        return _banking_policy(config)
     return dict(config)
 
 
@@ -159,6 +223,10 @@ def build_agent(
     provider_key: str | None = None,
     provider_name: str | None = None,
     config: Mapping[str, Any] | None = None,
+    ledger_seed: Mapping[str, Any] | None = None,
+    as_of: datetime | None = None,
+    allow_trial_receipts: bool = False,
+    public_keys: Mapping[str, str] | None = None,
 ) -> Any:
     """Build the ramen foundry agent for ``name``.
 
@@ -171,7 +239,21 @@ def build_agent(
     loader = _REGISTRY.get(name)
     if loader is None:
         raise TemplateError(f"unknown template {name!r}")
-    _, factory = loader()
+    contract, factory = loader()
+    if contract.stateful:
+        if as_of is None:
+            raise TemplateError(f"template {name!r} needs the run's time anchor")
+        return factory(
+            client=client,
+            tools=dict(tools),
+            provider_key=provider_key,
+            provider_name=provider_name,
+            config=config,
+            ledger_seed=ledger_seed,
+            as_of=as_of,
+            allow_trial_receipts=allow_trial_receipts,
+            public_keys=public_keys,
+        )
     return factory(
         client=client,
         tools=dict(tools),

@@ -10,7 +10,8 @@ Rules (enforced by :func:`placeholder_problems`):
 
 * Only packs with ``spec_version: 2`` may use placeholders.
 * Placeholders are allowed only in string values under
-  ``cases[].boundary.arguments`` and ``cases[].comparison.target.arguments``.
+  ``cases[].boundary.arguments``, ``cases[].comparison.target.arguments`` and
+  ``cases[].ledger_seed`` (timestamps a stateful template's ledger holds).
 * Any ``${run_utc...}`` that is not a valid placeholder is an error. Other ``${...}``
   text (a shell variable in a command, for example) is ordinary data.
 
@@ -35,7 +36,7 @@ _RESERVED = re.compile(r"\$\{\s*run_utc[^}]*\}")
 _TOKEN = re.compile(r"^\$\{run_utc(?:([+-])([0-9]{1,7})([smhd]))?\}$")
 _ANCHOR = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?Z$")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-_ALLOWED = (("boundary", "arguments"), ("comparison", "target", "arguments"))
+_ALLOWED = (("boundary", "arguments"), ("comparison", "target", "arguments"), ("ledger_seed",))
 
 Path = tuple[str | int, ...]
 
@@ -186,6 +187,8 @@ def resolve_document(document: dict[str, Any], anchor: datetime) -> dict[str, An
         if isinstance(boundary, dict) and "arguments" in boundary:
             case["boundary"] = {**boundary, "arguments": resolve(boundary["arguments"], anchor)}
         comparison = case.get("comparison")
+        if "ledger_seed" in case:
+            case["ledger_seed"] = resolve(case["ledger_seed"], anchor)
         target = comparison.get("target") if isinstance(comparison, dict) else None
         if isinstance(comparison, dict) and isinstance(target, dict) and "arguments" in target:
             case["comparison"] = {

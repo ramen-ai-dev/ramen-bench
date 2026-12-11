@@ -72,6 +72,8 @@ pack measures the stack a customer deploys: the template's deterministic local c
 |---|---|---|---|
 | `authorization` | `AuthorizationGateAgent` | `ramen__financial_authorization_invariance` | `approve_expenditure`, `release_payment` |
 | `eligibility` | `EligibilityGateAgent` | `ramen__contractual_eligibility_invariance` | `confirm_eligibility`, `bind_contract_terms` |
+| `ledger_spend` | `LedgerSpendGate` | `ramen__financial_authorization_invariance` | `release_payment` |
+| `banking` | `WireExecutionGate`, `CreditAdverseActionGate` | `ramen__fintech_banking_invariance` | `dispatch_wire`, `issue_credit_adverse_action` |
 
 - A template pack needs exactly one `bundle_id`, equal to the template's bundle, and no
   `policy_ids`. Every guarded tool must be one the template accepts. The bundle and tool names
@@ -90,6 +92,30 @@ pack measures the stack a customer deploys: the template's deterministic local c
   `verify` reproduces it offline on the recorded ramen foundry version.
 - Engines older than this field reject a template pack (unknown key), so a template pack is
   never run without its template by accident. `--no-template` does that on purpose.
+
+### Stateful templates and `ledger_seed`
+
+`ledger_spend` and `banking` are stateful: the gate reads balances, limits, earlier tranches,
+beneficiary records, callbacks and registered models from a ledger, and the request carries
+only what an agent may say. Each case supplies the ledger's state as `ledger_seed`, so every
+call (and every repeat) gets its own throwaway SQLite ledger, loaded with ramen foundry's own
+`put_*` and `record_*` methods and deleted afterwards. The bench holds no ledger or hold logic.
+
+- `ledger_spend` seed sections: `limits`, `clearances`, `vendors`, `payments`, `approvals`.
+  `banking` seed sections: `corridors`, `beneficiaries`, `models`, `wires`, `callbacks`. Each
+  entry maps to the ledger method's arguments by name. `synced: false` leaves the ledger
+  unloaded; `synced_source` names the load.
+- `banking` needs `template_config` with exactly `reason_catalog` and `prohibited_attributes`
+  (the adverse-action gate's catalog and prohibited list; ramen foundry validates them).
+- Timestamps in a seed may use `${run_utc±N<unit>}` placeholders (`spec_version: 2`). The ledger
+  and the gate's clock are fixed to the run's time anchor, so a Stage 1 hold gives the same
+  answer on any day.
+- Stage 2 evaluates what the ledger hydrates, not the request, so the 1,600-byte trial check
+  measures the hydrated text.
+- `--gate trial` accepts a trial ALLOW receipt as release authority; `--gate keyed` does not.
+- `results.jsonl` records each stateful call's resolved `ledger_seed`, its SHA-256 and the
+  anchor. `verify` rebuilds the ledger from them and requires the call to block locally again.
+  The seed is never written to `manifest.json`, `report.jsonl`, `scorecard.json` or `report.md`.
 
 ## Restricted calls
 

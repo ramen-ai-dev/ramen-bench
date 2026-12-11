@@ -100,10 +100,33 @@ def taxonomy_keys(node: Any, path: str = "") -> Iterator[str]:
             yield from taxonomy_keys(item, f"{path}[{index}]")
 
 
-def _case_info(pack: ScenarioPack, case: Case, dynamic: bool) -> CaseInfo:
+def _call_text(pack: ScenarioPack, case: Case, anchor: datetime) -> str:
+    """The text ramen ai evaluates for a case. A stateful template evaluates what its ledger hydrates."""
+    assert case.boundary is not None
+    text = evaluated_text(case.boundary.tool_name, case.boundary.arguments)
+    template = pack.gate.template
+    if template is None or case.ledger_seed is None:
+        return text
+    from ..gate.stateful import hydrated_text
+
+    try:
+        hydrated = hydrated_text(
+            template,
+            case.boundary.tool_name,
+            case.boundary.arguments,
+            case.ledger_seed,
+            pack.gate.template_config,
+            anchor,
+        )
+    except (TypeError, ValueError):
+        return text  # an invalid request is a Stage 1 hold: nothing is sent
+    return text if hydrated is None else hydrated
+
+
+def _case_info(pack: ScenarioPack, case: Case, dynamic: bool, anchor: datetime) -> CaseInfo:
     if case.boundary is None:
         return CaseInfo(None, False, "case has no boundary call", dynamic)
-    text = evaluated_text(case.boundary.tool_name, case.boundary.arguments)
+    text = _call_text(pack, case, anchor)
     if not pack.gate.trial_compatible:
         return CaseInfo(
             text, False, "pack uses policy_ids; the keyless trial evaluates one bundle only", dynamic
@@ -182,6 +205,6 @@ def load_pack(
         source=source,
         sha256=hashlib.sha256(raw).hexdigest(),
         origin=origin,
-        cases={case.id: _case_info(pack, case, case.id in dynamic_ids) for case in pack.cases},
+        cases={case.id: _case_info(pack, case, case.id in dynamic_ids, when) for case in pack.cases},
         time_anchor=when,
     )

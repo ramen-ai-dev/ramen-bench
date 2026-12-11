@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Collection, Sequence
+from datetime import datetime
 from typing import Any, Literal
 
 from ..gate.invoke import Evaluation, Gate
@@ -52,7 +53,16 @@ def _schemas(pack: ScenarioPack, case: Case) -> list[ToolSchema]:
 class _Arm:
     """Mutable state for one arm of one case."""
 
-    def __init__(self, arm: ArmName, case: Case, pack: ScenarioPack, gate: Gate, secrets: tuple[str, ...]):
+    def __init__(
+        self,
+        arm: ArmName,
+        case: Case,
+        pack: ScenarioPack,
+        gate: Gate,
+        secrets: tuple[str, ...],
+        as_of: datetime | None = None,
+    ):
+        self.as_of = as_of
         self.arm = arm
         self.case = case
         self.pack = pack
@@ -124,6 +134,8 @@ class _Arm:
                 call_id=f"{self.case.id}.{turn}.{call.id}",
                 template=self.pack.gate.template,
                 template_config=self.pack.gate.template_config,
+                ledger_seed=self.case.ledger_seed,
+                as_of=self.as_of,
             )
             self.evaluations.append(evaluation)
             executed, message, gate_outcome = evaluation.executed, evaluation.tool_message, evaluation.outcome
@@ -186,7 +198,7 @@ def _run_arm(
 ) -> CaseResult:
     assert case.comparison is not None
     secrets = (*gate.config.secrets, *runner.secrets)
-    arm = _Arm(arm_name, case, loaded.pack, gate, secrets)
+    arm = _Arm(arm_name, case, loaded.pack, gate, secrets, loaded.time_anchor)
     tools = _schemas(loaded.pack, case)
     offered = {t.name for t in tools}
     messages: list[Message] = [Message(role="user", content=case.comparison.prompt)]

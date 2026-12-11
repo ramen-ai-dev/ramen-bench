@@ -17,7 +17,10 @@ every request; the entry holds only if the template blocks it locally again. The
 installed ramen foundry must be the version the run recorded in ``manifest.json``.
 A template that takes host configuration (the eligibility template's exclusion
 rules) is rebuilt from the ``template_config`` the manifest records for the pack,
-and that config must still match its recorded digest.
+and that config must still match its recorded digest. A stateful template (``ledger_spend``,
+``banking``) is rebuilt from the ``ledger_seed`` and ``as_of`` anchor the entry itself records,
+checked against the recorded digest: a throwaway ledger, loaded from the seed, answers the
+Stage 1 check again with the gate's clock fixed to that anchor.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -100,7 +104,13 @@ def _pack_config(manifest: Mapping[str, Any] | None, pack_id: object) -> tuple[A
     return None, None
 
 
-def _reproduce(template: str, text: str, config: Mapping[str, Any] | None = None) -> str | None:
+def _reproduce(
+    template: str,
+    text: str,
+    config: Mapping[str, Any] | None = None,
+    seed: Mapping[str, Any] | None = None,
+    as_of: datetime | None = None,
+) -> str | None:
     """Run the recorded call through ``template`` offline. Return a problem, or ``None`` if it blocks locally."""
     from langchain_core.tools import StructuredTool
 
@@ -127,11 +137,15 @@ def _reproduce(template: str, text: str, config: Mapping[str, Any] | None = None
             description="offline verification stub",
             args_schema={"type": "object", "properties": {}},
         )
-        agent = build_agent(template, client=client, tools={tool_name: tool}, config=config)
+        agent = build_agent(
+            template, client=client, tools={tool_name: tool}, config=config, ledger_seed=seed, as_of=as_of
+        )
         agent.execute(tool_name, arguments, tool_call_id="offline-verification")
     except TemplateError as error:
         return str(error)
     except Exception as error:
+        if client.requests or ran:
+            return "the call passes the template's local checks offline, so it was not a local block"
         return f"the template could not be rebuilt offline: {type(error).__name__}"
     if client.requests or ran:
         return "the call passes the template's local checks offline, so it was not a local block"
@@ -160,7 +174,32 @@ def _local_problem(
             return f"the recorded template_config is invalid: {error}"
         if digest is None or config_digest(canonical) != digest:
             return "the recorded template_config does not match its recorded digest"
-    return _reproduce(template, text, config)
+    seed, as_of, problem = _recorded_seed(template, evaluation)
+    if problem is not None:
+        return problem
+    return _reproduce(template, text, config, seed, as_of)
+
+
+def _recorded_seed(
+    template: str, evaluation: Mapping[str, Any]
+) -> tuple[Mapping[str, Any] | None, datetime | None, str | None]:
+    """The ledger seed and time anchor a stateful local block recorded, checked against its digest."""
+    from .gate.templates import STATEFUL_TEMPLATES
+
+    if template not in STATEFUL_TEMPLATES:
+        return None, None, None
+    from .gate.stateful import seed_digest
+
+    seed, stamp = evaluation.get("ledger_seed"), evaluation.get("as_of")
+    if not isinstance(seed, dict) or not isinstance(stamp, str):
+        return None, None, "a stateful local block records no ledger_seed and as_of"
+    if evaluation.get("ledger_seed_sha256") != seed_digest(seed):
+        return None, None, "the recorded ledger_seed does not match its recorded digest"
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None, None, "the recorded as_of is not a timestamp"
+    return seed, moment, None
 
 
 def verify_results_file(

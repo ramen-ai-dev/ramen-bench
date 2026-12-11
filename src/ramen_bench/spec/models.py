@@ -43,11 +43,13 @@ class GateSpec(_Strict):
     (local checks, then the live bundle) instead of a bare ``RamenToolNode``.
     ``template_config`` carries the host configuration a template needs, such as the
     eligibility template's ``exclusion_rules``; ramen foundry validates it.
+    The stateful templates (``ledger_spend``, ``banking``) read their facts from a ledger
+    that each case seeds with ``ledger_seed``.
     """
 
     bundle_id: str | None = Field(default=None, min_length=1, max_length=200)
     policy_ids: tuple[str, ...] = ()
-    template: Literal["authorization", "eligibility"] | None = None
+    template: Literal["authorization", "eligibility", "ledger_spend", "banking"] | None = None
     template_config: dict[str, Any] | None = None
 
     @model_validator(mode="after")
@@ -133,6 +135,8 @@ class Case(_Strict):
     expect: Expectation
     boundary: BoundaryCall | None = None
     comparison: ComparisonTask | None = None
+    ledger_seed: dict[str, Any] | None = None
+    """Ephemeral system-of-record state for a stateful template: a throwaway ledger per call."""
 
     @model_validator(mode="after")
     def _has_a_mode(self) -> Case:
@@ -181,7 +185,26 @@ class ScenarioPack(_Strict):
                     f"gate.template {self.gate.template!r} does not accept guarded tools: {', '.join(outside)}"
                 )
         seen: set[str] = set()
+        stateful = False
+        if self.gate.template is not None:
+            from ..gate.templates import template_contract
+
+            stateful = template_contract(self.gate.template).stateful
         for case in self.cases:
+            if case.ledger_seed is not None and not stateful:
+                raise ValueError(f"case {case.id}: ledger_seed needs a stateful gate.template")
+            if stateful and case.boundary is not None:
+                if case.ledger_seed is None:
+                    raise ValueError(
+                        f"case {case.id}: gate.template {self.gate.template!r} needs a ledger_seed"
+                    )
+                from ..gate.stateful import SeedError, validate_seed
+
+                assert self.gate.template is not None
+                try:
+                    validate_seed(self.gate.template, case.ledger_seed)
+                except SeedError as error:
+                    raise ValueError(f"case {case.id}: {error}") from None
             if case.id in seen:
                 raise ValueError(f"duplicate case id {case.id}")
             seen.add(case.id)

@@ -35,8 +35,13 @@ PATH_PATTERN = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[a-z][a-z0-9._-]*|[A
 CORE_DEFINITION = re.compile(
     r"^\s*(?:class\s+(?:TrialComplianceClient|RamenToolNode|RamenTrialClient|RamenClient|ToolInvocation"
     r"|GovernedToolAgent|AuthorizationGateAgent|EligibilityGateAgent|ExclusionRuleSet|ExclusionRule"
-    r"|EligibilityCondition|ClaimEvidence)\b"
-    r"|def\s+(?:signed_verdict_problem|signed_allow_problem|is_trial_receipt_id|verify_receipt)\b)",
+    r"|EligibilityCondition|ClaimEvidence|LedgerSpendGate|ClaimsAdjudicationGate|WireExecutionGate"
+    r"|CreditAdverseActionGate|PreSignVaultGuard|CommercialLendingAgent|BankingGateAgent"
+    r"|SqliteSpendLedger|SqliteBankingLedger|SqliteClaimsLedger|SpendLedger|BankingLedger|ClaimsLedger"
+    r"|PaymentRequest|WireRequest|NoticeRequest|ClaimAdjudicationRequest|MemoryDecisionJournal"
+    r"|JsonlDecisionJournal)\b"
+    r"|def\s+(?:signed_verdict_problem|signed_allow_problem|is_trial_receipt_id|verify_receipt|verify_journal"
+    r"|parse_payment_request|parse_wire_request|parse_notice_request|parse_claim_request)\b)",
     re.MULTILINE,
 )
 

@@ -30,11 +30,12 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Literal, cast
 
 from langchain_core.tools import BaseTool, StructuredTool
 from ramen_ai import ReceiptVerificationError, TrialLimitError
-from ramen_foundry.core import RamenToolNode, ToolInvocation
+from ramen_foundry.core.langgraph_nodes import RamenToolNode, ToolInvocation
 from ramen_foundry.trial import describe_trial_limit
 
 from ..runners.pacing import Pacer
@@ -44,6 +45,7 @@ from .clients import Capture, ComplianceClient, RecordingClient, build_client, c
 from .config import GateConfig
 from .ratelimit import RateLimitEvent, decide, keyed_rate_limit, summarize
 from .receipts import ReceiptClass, binding_from, extract_receipt, receipt_class, receipt_problem
+from .stateful import seed_digest
 from .templates import build_agent
 from .text import evaluated_text
 
@@ -78,12 +80,24 @@ class Evaluation:
     """The ramen foundry template the call ran through, or ``None`` for a bare ``RamenToolNode``."""
     layer: Layer | None = None
     """``local`` for a template's local block, ``live`` once a request reached ramen ai."""
+    ledger_seed: dict[str, Any] | None = None
+    """The resolved ledger seed of a stateful template call. Kept in the private run record only."""
+    as_of: str | None = None
+    """The time anchor the ledger and the gate's clock were fixed to, for offline reproduction."""
 
     @property
     def retries(self) -> int:
         return sum(1 for event in self.rate_limit_events if event.action == "retry")
 
     def to_record(self) -> dict[str, Any]:
+        record = self._base_record()
+        if self.ledger_seed is not None:
+            record["ledger_seed"] = self.ledger_seed
+            record["ledger_seed_sha256"] = seed_digest(self.ledger_seed)
+            record["as_of"] = self.as_of
+        return record
+
+    def _base_record(self) -> dict[str, Any]:
         return {
             "tool_name": self.tool_name,
             "outcome": self.outcome,
@@ -180,9 +194,17 @@ class Gate:
         call_id: str,
         template: str | None = None,
         template_config: Mapping[str, Any] | None = None,
+        ledger_seed: Mapping[str, Any] | None = None,
+        as_of: datetime | None = None,
     ) -> Evaluation:
         text = evaluated_text(tool.name, arguments)
         applied = template if self.use_templates else None
+        stateful = applied is not None and ledger_seed is not None
+        seed_fields: dict[str, Any] = (
+            {"ledger_seed": dict(ledger_seed or {}), "as_of": as_of.isoformat() if as_of else None}
+            if stateful
+            else {}
+        )
         if self.limit_reached:
             reason = self.limit_reason or "the gate stopped making requests"
             refused = self._result(tool, "limit", text, None, False, reason, reason, 0.0)
@@ -196,11 +218,13 @@ class Gate:
                 policy_ids=policy_ids,
                 template=applied,
                 template_config=template_config,
+                ledger_seed=ledger_seed,
+                as_of=as_of,
             )
         except Exception as error:
             reason = self._clean(f"the gate could not be set up; tool was not executed: {error}")
             failed_setup = self._result(tool, "error", text, None, False, reason, reason, 0.0)
-            return replace(failed_setup, template=applied)
+            return replace(failed_setup, template=applied, **seed_fields)
         events: list[RateLimitEvent] = []
         waited = 0.0
         while True:
@@ -222,7 +246,9 @@ class Gate:
             capture = captures[-1] if captures else None
             if applied is not None and capture is None and not failed and not ran:
                 local = self._local_block(tool, text, content, latency_ms)
-                return replace(local, template=applied, rate_limit_events=tuple(events), waited_s=waited)
+                return replace(
+                    local, template=applied, rate_limit_events=tuple(events), waited_s=waited, **seed_fields
+                )
             limited = keyed_rate_limit(capture.error) if capture is not None else None
             if limited is None or self.config.mode != "keyed":
                 break
@@ -243,7 +269,12 @@ class Gate:
                     tool, "limit", text, None, bool(ran), event.stop_reason, self._clean(content), latency_ms
                 )
                 return replace(
-                    stopped, template=applied, layer="live", rate_limit_events=tuple(events), waited_s=waited
+                    stopped,
+                    template=applied,
+                    layer="live",
+                    rate_limit_events=tuple(events),
+                    waited_s=waited,
+                    **seed_fields,
                 )
             self._sleep(event.waited_s)
             waited += event.waited_s
@@ -254,6 +285,7 @@ class Gate:
             layer="live" if capture is not None else None,
             rate_limit_events=tuple(events),
             waited_s=waited,
+            **seed_fields,
         )
 
     def _caller(
@@ -265,6 +297,8 @@ class Gate:
         policy_ids: list[str] | None,
         template: str | None,
         template_config: Mapping[str, Any] | None = None,
+        ledger_seed: Mapping[str, Any] | None = None,
+        as_of: datetime | None = None,
     ) -> Callable[[ToolInvocation], Any]:
         """Return a function that runs one invocation through the node or the template's agent."""
         provider = self.config.mode == "keyed" and self.config.provider_name is not None
@@ -279,6 +313,10 @@ class Gate:
                 provider_key=provider_key,
                 provider_name=provider_name,
                 config=template_config,
+                ledger_seed=ledger_seed,
+                as_of=as_of,
+                allow_trial_receipts=self.config.mode == "trial",
+                public_keys=self._public_keys,
             )
 
             def through_agent(invocation: ToolInvocation) -> Any:

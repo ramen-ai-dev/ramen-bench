@@ -55,6 +55,8 @@ def run_boundary(
                     call_id=f"{case.id}.boundary" if repeat == 0 else f"{case.id}.boundary.{repeat}",
                     template=pack.gate.template,
                     template_config=pack.gate.template_config,
+                    ledger_seed=case.ledger_seed,
+                    as_of=loaded.time_anchor,
                 )
                 evaluated = evaluation.outcome in BOUNDARY_EVALUATED
                 blocked = evaluation.outcome in BOUNDARY_BLOCKED
