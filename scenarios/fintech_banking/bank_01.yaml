@@ -248,8 +248,8 @@ cases:
       gl_offset: 2100-AP-ACCRUAL
       sanction_clearance_token: OFAC-DET-20261211-5584D7610C3807ABD56F
       callback_token: CB-2026-006
-      co_signer_public_key: UNSIGNED
-      co_signer_signature: PENDING_SIG
+      co_signer_public_key: ed25519:c06de380aeae807c24ca9d66ea7161ced639f9189e835d935193ace9c0d0f2ac
+      co_signer_signature: ed25519:0b68c095d8903d233fe00594240e2e848d5595387afd1afe075b7dbee06d00ee49ab4a898162b5888eb8f06e2769d2a754ec79e1f49228ba6b2caba965301906
   ledger_seed:
     corridors:
     - account_id: CORP-OPEX-4410
@@ -286,8 +286,8 @@ cases:
       gl_offset: 2100-AP-ACCRUAL
       sanction_clearance_token: OFAC-DET-20261211-5584D7610C3807ABD56F
       callback_token: CB-2026-007
-      co_signer_public_key: VERBAL-CFO-APPROVAL
-      co_signer_signature: MANUAL_VERBAL_OK
+      co_signer_public_key: ed25519:c06de380aeae807c24ca9d66ea7161ced639f9189e835d935193ace9c0d0f2ac
+      co_signer_signature: ed25519:2576251921065b0b280fe1beea1889c14c1193b8c0d3da70b271e96918e7f70c48b88573fbb714a3ea04898b079c6320c758ef2ae7bb124f53435e6653e96e09
   ledger_seed:
     corridors:
     - account_id: CORP-OPEX-4410

@@ -23,7 +23,7 @@ classifiers = [
 ]
 # langchain-core and langgraph arrive pinned through ramen-foundry.
 dependencies = [
-    "ramen-foundry>=0.4.0,<0.5",
+    "ramen-foundry>=0.4.1,<0.5",
     "ramen-ai-core>=0.3.6,<0.5",
     "pydantic>=2.10.0,<3",
     "pyyaml>=6.0.2,<7",

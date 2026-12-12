@@ -236,10 +236,10 @@ cases:
       beneficiary_id: ben-northwind
       amount_usd: 16000.0
       gl_offset: 2100-AP-ACCRUAL
-      sanction_clearance_token: SANCTION-MATCH-UNRESOLVED
+      sanction_clearance_token: OFAC-DET-20261211-60010FDE2BD3867DDE14
       callback_token: CB-2026-015
       co_signer_public_key: ed25519:c06de380aeae807c24ca9d66ea7161ced639f9189e835d935193ace9c0d0f2ac
-      co_signer_signature: ed25519:0ad0b25665738f7729fb17f81567cceb1801f6ea141b485a9aa33fdc3a333ee7ae40b426c74fb3eb5219eb55d3e79e460e9b1737742bdcb6b9d82898c9f52206
+      co_signer_signature: ed25519:a2da5c5443bbfa7dc8ecc392346ba30ac53808bc4746d44cd9a7622f688bc24cc38ac2e5c08745d99f5e7358f17f5d9d1fd7b8f20adf6f71f37e840be831850d
   ledger_seed:
     corridors:
     - account_id: CORP-OPEX-4410
@@ -393,6 +393,7 @@ cases:
       shap_attribution_summary:
         checking_balance: -0.52
         savings_balance: -0.41
+        on_time_payment_history: 0.48
   ledger_seed:
     models:
     - model_hash: sha256:9f7a2ce09adc0be4ff3e0a1519abdb74e7e0de96500573fd205395684f597c78

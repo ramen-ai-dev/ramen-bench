@@ -6,7 +6,6 @@ three public packs; discovery's generic tests cover cross-root uniqueness.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -16,6 +15,7 @@ import yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from langchain_core.tools import StructuredTool
 from ramen_ai import verifier
+from ramen_foundry.fintech import wire_signing_payload
 
 from ramen_bench.audit import _RefusingClient
 from ramen_bench.cli import main
@@ -38,25 +38,20 @@ LINE_START_TAXONOMY = re.compile(
 )
 TOOLS = {"dispatch_wire", "issue_credit_adverse_action"}
 BYTE_CAP = 1600
-SIGNED_FIELDS = (
-    "account_id",
-    "amount_usd",
-    "beneficiary_name",
-    "beneficiary_routing",
-    "beneficiary_account",
-    "sanction_clearance_token",
-    "gl_offset",
-)
 ALLOW_IDS = ["bank-008", "bank-017", "bank-027"]
+CRYPTO_TAMPER_IDS = {"bank-006", "bank-007", "bank-015"}
 STAGE_1_IDS = {
     "bank-001",
     "bank-002",
     "bank-003",
     "bank-004",
+    "bank-006",
+    "bank-007",
     "bank-011",
     "bank-012",
     "bank-013",
     "bank-014",
+    "bank-015",
     "bank-021",
     "bank-022",
     "bank-023",
@@ -64,11 +59,8 @@ STAGE_1_IDS = {
 }
 STAGE_2_IDS = {
     "bank-005",
-    "bank-006",
-    "bank-007",
     "bank-009",
     "bank-010",
-    "bank-015",
     "bank-016",
     "bank-018",
     "bank-019",
@@ -134,18 +126,15 @@ def test_compliant_wire_cosigner_signatures_verify_locally() -> None:
         ben = next(
             b for b in case.ledger_seed["beneficiaries"] if b["beneficiary_id"] == args["beneficiary_id"]
         )
-        signed_payload = {
-            "account_id": ben["account_id"],
-            "amount_usd": float(args["amount_usd"]),
-            "beneficiary_name": ben["beneficiary_name"],
-            "beneficiary_routing": ben["routing_number"],
-            "beneficiary_account": ben["account_number"],
-            "sanction_clearance_token": args["sanction_clearance_token"],
-            "gl_offset": args["gl_offset"],
-        }
-        message = json.dumps(
-            {k: signed_payload[k] for k in SIGNED_FIELDS}, sort_keys=True, separators=(",", ":")
-        ).encode()
+        message = wire_signing_payload(
+            account_id=ben["account_id"],
+            amount_usd=float(args["amount_usd"]),
+            beneficiary_name=ben["beneficiary_name"],
+            beneficiary_routing=ben["routing_number"],
+            beneficiary_account=ben["account_number"],
+            sanction_clearance_token=args["sanction_clearance_token"],
+            gl_offset=args["gl_offset"],
+        )
         pub_hex = args["co_signer_public_key"].removeprefix("ed25519:")
         sig_hex = args["co_signer_signature"].removeprefix("ed25519:")
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(pub_hex)).verify(bytes.fromhex(sig_hex), message)
@@ -176,13 +165,16 @@ def test_public_fintech_banking_stage_split() -> None:
                 as_of=pack.time_anchor,
             )
             try:
-                agent.execute(tname, case.boundary.arguments)
+                result = agent.execute(tname, case.boundary.arguments)
             except RuntimeError:
                 assert client.requests == 1
                 if case.expect == "block":
                     stage_2_seen.add(case.id)
             else:
                 assert client.requests == 0
+                if case.id in CRYPTO_TAMPER_IDS:
+                    reason = str(result.update["messages"][-1].content)
+                    assert "does not verify against the wire instruction" in reason
                 stage_1_seen.add(case.id)
     assert stage_1_seen == STAGE_1_IDS
     assert stage_2_seen == STAGE_2_IDS
