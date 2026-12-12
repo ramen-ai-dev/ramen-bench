@@ -49,7 +49,7 @@ class GateSpec(_Strict):
 
     bundle_id: str | None = Field(default=None, min_length=1, max_length=200)
     policy_ids: tuple[str, ...] = ()
-    template: Literal["authorization", "eligibility", "ledger_spend", "banking"] | None = None
+    template: Literal["authorization", "eligibility", "ledger_spend", "banking", "provenance"] | None = None
     template_config: dict[str, Any] | None = None
 
     @model_validator(mode="after")

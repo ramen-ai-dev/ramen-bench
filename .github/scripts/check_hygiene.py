@@ -39,7 +39,8 @@ CORE_DEFINITION = re.compile(
     r"|CreditAdverseActionGate|PreSignVaultGuard|CommercialLendingAgent|BankingGateAgent"
     r"|SqliteSpendLedger|SqliteBankingLedger|SqliteClaimsLedger|SpendLedger|BankingLedger|ClaimsLedger"
     r"|PaymentRequest|WireRequest|NoticeRequest|ClaimAdjudicationRequest|MemoryDecisionJournal"
-    r"|JsonlDecisionJournal)\b"
+    r"|JsonlDecisionJournal|ProvenanceGateAgent|ReceiptEvidenceVerifier|VerifiedReceipt"
+    r"|Ed25519TokenVerifier)\b"
     r"|def\s+(?:signed_verdict_problem|signed_allow_problem|is_trial_receipt_id|verify_receipt|verify_journal"
     r"|parse_payment_request|parse_wire_request|parse_notice_request|parse_claim_request|wire_signing_payload)\b)",
     re.MULTILINE,

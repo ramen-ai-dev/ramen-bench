@@ -104,12 +104,25 @@ def _pack_config(manifest: Mapping[str, Any] | None, pack_id: object) -> tuple[A
     return None, None
 
 
+def _manifest_anchor(manifest: Mapping[str, Any] | None) -> datetime | None:
+    """Return the run's time anchor from ``manifest.json``, or ``None``."""
+    anchor = (manifest or {}).get("time_anchor")
+    utc = anchor.get("utc") if isinstance(anchor, Mapping) else None
+    if not isinstance(utc, str) or not utc:
+        return None
+    try:
+        return datetime.fromisoformat(utc.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def _reproduce(
     template: str,
     text: str,
     config: Mapping[str, Any] | None = None,
     seed: Mapping[str, Any] | None = None,
     as_of: datetime | None = None,
+    allow_trial: bool = False,
 ) -> str | None:
     """Run the recorded call through ``template`` offline. Return a problem, or ``None`` if it blocks locally."""
     from langchain_core.tools import StructuredTool
@@ -138,7 +151,13 @@ def _reproduce(
             args_schema={"type": "object", "properties": {}},
         )
         agent = build_agent(
-            template, client=client, tools={tool_name: tool}, config=config, ledger_seed=seed, as_of=as_of
+            template,
+            client=client,
+            tools={tool_name: tool},
+            config=config,
+            ledger_seed=seed,
+            as_of=as_of,
+            allow_trial_receipts=allow_trial,
         )
         agent.execute(tool_name, arguments, tool_call_id="offline-verification")
     except TemplateError as error:
@@ -153,7 +172,11 @@ def _reproduce(
 
 
 def _local_problem(
-    evaluation: Mapping[str, Any], config: Mapping[str, Any] | None = None, digest: str | None = None
+    evaluation: Mapping[str, Any],
+    config: Mapping[str, Any] | None = None,
+    digest: str | None = None,
+    manifest_as_of: datetime | None = None,
+    allow_trial: bool = False,
 ) -> str | None:
     if evaluation.get("verdict") is not None or evaluation.get("receipt") is not None:
         return "a local block carries a verdict or receipt"
@@ -177,7 +200,7 @@ def _local_problem(
     seed, as_of, problem = _recorded_seed(template, evaluation)
     if problem is not None:
         return problem
-    return _reproduce(template, text, config, seed, as_of)
+    return _reproduce(template, text, config, seed, as_of or manifest_as_of, allow_trial=allow_trial)
 
 
 def _recorded_seed(
@@ -240,7 +263,14 @@ def verify_results_file(
                                 "local blocks reproduce only on the recorded version"
                             )
                     config, digest = _pack_config(manifest, entry.get("pack_id"))
-                    problem = foundry_problem or _local_problem(evaluation, config, digest)
+                    gate_mode = ((manifest or {}).get("gate") or {}).get("mode")
+                    problem = foundry_problem or _local_problem(
+                        evaluation,
+                        config,
+                        digest,
+                        manifest_as_of=_manifest_anchor(manifest),
+                        allow_trial=gate_mode == "trial",
+                    )
                     if problem is not None:
                         report.problems.append(f"{where}: {problem}")
                     else:

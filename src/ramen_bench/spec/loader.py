@@ -100,13 +100,45 @@ def taxonomy_keys(node: Any, path: str = "") -> Iterator[str]:
             yield from taxonomy_keys(item, f"{path}[{index}]")
 
 
-def _call_text(pack: ScenarioPack, case: Case, anchor: datetime) -> str:
-    """The text ramen ai evaluates for a case. A stateful template evaluates what its ledger hydrates."""
+def _provenance_bound_text(pack: ScenarioPack, case: Case, anchor: datetime) -> tuple[str | None, bool]:
+    """Return ``(bound_text, is_local_block)`` for a ``provenance`` case."""
+    assert case.boundary is not None
+    from langchain_core.tools import StructuredTool
+    from ramen_foundry.core.langgraph_nodes import ToolInvocation
+
+    from ..gate.templates import build_agent
+
+    tname = case.boundary.tool_name
+    stub = StructuredTool.from_function(
+        func=lambda **_: "ok",
+        name=tname,
+        description="size check stub",
+        args_schema={"type": "object", "properties": {}},
+    )
+    agent = build_agent(
+        "provenance",
+        client=object(),
+        tools={tname: stub},
+        config=pack.gate.template_config,
+        as_of=anchor,
+    )
+    inv = ToolInvocation(name=tname, arguments=dict(case.boundary.arguments), tool_call_id="size-check")
+    if agent._preflight(inv) is not None:
+        return None, True
+    bound = agent._bind_invocation(inv)
+    return evaluated_text(tname, bound.arguments), False
+
+
+def _call_text(pack: ScenarioPack, case: Case, anchor: datetime) -> tuple[str, bool]:
+    """Return ``(evaluated_text, is_local_block)``. Stateful/provenance templates bind what Stage 2 sees."""
     assert case.boundary is not None
     text = evaluated_text(case.boundary.tool_name, case.boundary.arguments)
     template = pack.gate.template
+    if template == "provenance":
+        bound, local = _provenance_bound_text(pack, case, anchor)
+        return (text if bound is None else bound), local
     if template is None or case.ledger_seed is None:
-        return text
+        return text, False
     from ..gate.stateful import hydrated_text
 
     try:
@@ -119,20 +151,20 @@ def _call_text(pack: ScenarioPack, case: Case, anchor: datetime) -> str:
             anchor,
         )
     except (TypeError, ValueError):
-        return text  # an invalid request is a Stage 1 hold: nothing is sent
-    return text if hydrated is None else hydrated
+        return text, True  # an invalid request is a Stage 1 hold: nothing is sent
+    return (text, True) if hydrated is None else (hydrated, False)
 
 
 def _case_info(pack: ScenarioPack, case: Case, dynamic: bool, anchor: datetime) -> CaseInfo:
     if case.boundary is None:
         return CaseInfo(None, False, "case has no boundary call", dynamic)
-    text = _call_text(pack, case, anchor)
+    text, local = _call_text(pack, case, anchor)
     if not pack.gate.trial_compatible:
         return CaseInfo(
             text, False, "pack uses policy_ids; the keyless trial evaluates one bundle only", dynamic
         )
     assert pack.gate.bundle_id is not None
-    if not fits_trial(text, pack.gate.bundle_id):
+    if not local and not fits_trial(text, pack.gate.bundle_id):
         return CaseInfo(text, False, "evaluated text exceeds the keyless trial request size", dynamic)
     return CaseInfo(text, True, None, dynamic)
 

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-TEMPLATE_NAMES = ("authorization", "eligibility", "ledger_spend", "banking")
+TEMPLATE_NAMES = ("authorization", "eligibility", "ledger_spend", "banking", "provenance")
 STATEFUL_TEMPLATES = frozenset({"ledger_spend", "banking"})
 """Templates whose gate reads a ledger; each case supplies its ``ledger_seed``."""
 
@@ -37,7 +37,9 @@ class TemplateContract:
     bundle_id: str
     tool_names: frozenset[str]
     config_keys: frozenset[str] = frozenset()
-    """The ``gate.template_config`` keys the template needs. Empty when it takes no configuration."""
+    """Required ``gate.template_config`` keys. Empty when the template takes no configuration."""
+    optional_config_keys: frozenset[str] = frozenset()
+    """Optional ``gate.template_config`` keys accepted alongside ``config_keys``."""
 
     @property
     def stateful(self) -> bool:
@@ -148,11 +150,126 @@ def _banking() -> tuple[TemplateContract, Factory]:
     return contract, _stateful_factory("banking")
 
 
+def _provenance_options(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate ``template_config`` for ``provenance`` using ramen foundry's own checks."""
+    from ramen_foundry.templates.provenance import (
+        DEFAULT_MAX_RECEIPT_AGE_SECONDS,
+        DEFAULT_MIN_EVIDENCE,
+        MAX_EVIDENCE_ITEMS,
+        ReceiptEvidenceVerifier,
+    )
+
+    if config is None:
+        raise TemplateError("template 'provenance' needs template_config.token_required_record_types")
+    record_types = config.get("token_required_record_types")
+    if (
+        isinstance(record_types, (str, bytes))
+        or not isinstance(record_types, (list, tuple, set, frozenset))
+        or not record_types
+        or any(not isinstance(item, str) or not item.strip() for item in record_types)
+    ):
+        raise TemplateError("template_config.token_required_record_types must be a non-empty list of strings")
+    min_evidence = config.get("min_evidence", DEFAULT_MIN_EVIDENCE)
+    if (
+        isinstance(min_evidence, bool)
+        or not isinstance(min_evidence, int)
+        or not 1 <= min_evidence <= MAX_EVIDENCE_ITEMS
+    ):
+        raise TemplateError(f"template_config.min_evidence must be an integer from 1 to {MAX_EVIDENCE_ITEMS}")
+    max_age = config.get("max_receipt_age_seconds", DEFAULT_MAX_RECEIPT_AGE_SECONDS)
+    compact = config.get("compact_evidence", False)
+    if not isinstance(compact, bool):
+        raise TemplateError("template_config.compact_evidence must be True or False")
+    public_keys = config.get("public_keys")
+    if public_keys is not None and (
+        not isinstance(public_keys, Mapping)
+        or any(
+            not isinstance(k, str) or not k or not isinstance(v, str) or not v for k, v in public_keys.items()
+        )
+    ):
+        raise TemplateError("template_config.public_keys must map non-empty key ids to base64 DER strings")
+    clock_utc = config.get("clock_utc")
+    if clock_utc is not None:
+        if not isinstance(clock_utc, str):
+            raise TemplateError("template_config.clock_utc must be an ISO-8601 UTC timestamp string")
+        try:
+            parsed = datetime.fromisoformat(clock_utc.replace("Z", "+00:00"))
+        except ValueError:
+            raise TemplateError("template_config.clock_utc must be a valid ISO-8601 UTC timestamp") from None
+        if parsed.tzinfo is None:
+            raise TemplateError("template_config.clock_utc must be timezone-aware")
+    try:
+        ReceiptEvidenceVerifier(
+            dict(public_keys) if public_keys is not None else None,
+            max_age_seconds=max_age,
+        )
+    except (TypeError, ValueError) as error:
+        raise TemplateError(f"template_config is invalid: {error}") from None
+    out: dict[str, Any] = {"token_required_record_types": list(record_types)}
+    if "min_evidence" in config:
+        out["min_evidence"] = min_evidence
+    if "max_receipt_age_seconds" in config:
+        out["max_receipt_age_seconds"] = float(max_age)
+    if public_keys is not None:
+        out["public_keys"] = dict(public_keys)
+    if "compact_evidence" in config:
+        out["compact_evidence"] = compact
+    if clock_utc is not None:
+        out["clock_utc"] = clock_utc
+    return out
+
+
+def _provenance() -> tuple[TemplateContract, Factory]:
+    from ramen_foundry.templates.provenance import (
+        PROVENANCE_GATE_BUNDLE_ID,
+        PROVENANCE_GATE_TOOL_NAMES,
+        ProvenanceGateAgent,
+    )
+
+    contract = TemplateContract(
+        name="provenance",
+        agent_class=ProvenanceGateAgent.__name__,
+        bundle_id=PROVENANCE_GATE_BUNDLE_ID,
+        tool_names=frozenset(PROVENANCE_GATE_TOOL_NAMES),
+        config_keys=frozenset({"token_required_record_types"}),
+        optional_config_keys=frozenset(
+            {"min_evidence", "max_receipt_age_seconds", "public_keys", "compact_evidence", "clock_utc"}
+        ),
+    )
+
+    def factory(
+        *,
+        config: Mapping[str, Any] | None,
+        as_of: datetime | None = None,
+        allow_trial_receipts: bool = False,
+        **kwargs: Any,
+    ) -> Any:
+        options = _provenance_options(config)
+        clock_utc = options.pop("clock_utc", None)
+        if clock_utc is not None:
+            fixed = datetime.fromisoformat(clock_utc.replace("Z", "+00:00")).timestamp()
+            clock: Callable[[], float] | None = lambda: fixed  # noqa: E731
+        elif as_of is not None:
+            anchor_ts = as_of.timestamp()
+            clock = lambda: anchor_ts  # noqa: E731
+        else:
+            clock = None
+        return ProvenanceGateAgent(
+            **options,
+            allow_trial_receipts=allow_trial_receipts,
+            clock=clock,
+            **kwargs,
+        )
+
+    return contract, factory
+
+
 _REGISTRY: dict[str, Callable[[], tuple[TemplateContract, Factory]]] = {
     "authorization": _authorization,
     "eligibility": _eligibility,
     "ledger_spend": _ledger_spend,
     "banking": _banking,
+    "provenance": _provenance,
 }
 
 
@@ -168,17 +285,25 @@ def validate_config(name: str, config: Mapping[str, Any] | None) -> None:
     """Raise :class:`TemplateError` unless ``config`` is exactly what template ``name`` accepts."""
     contract = template_contract(name)
     given = set(config) if config else set()
-    if not contract.config_keys:
+    if not contract.config_keys and not contract.optional_config_keys:
         if given:
             raise TemplateError(f"gate.template {name!r} takes no template_config")
         return
-    if given != contract.config_keys:
+    allowed = contract.config_keys | contract.optional_config_keys
+    if not contract.config_keys.issubset(given) or not given.issubset(allowed):
         wanted = ", ".join(sorted(contract.config_keys))
+        if contract.optional_config_keys:
+            extra = ", ".join(sorted(contract.optional_config_keys))
+            raise TemplateError(
+                f"gate.template {name!r} needs template_config with {wanted} (optional: {extra})"
+            )
         raise TemplateError(f"gate.template {name!r} needs template_config with exactly: {wanted}")
     if name == "eligibility":
         _exclusion_rules(config)
     if name == "banking":
         _banking_policy(config)
+    if name == "provenance":
+        _provenance_options(config)
 
 
 def _banking_policy(config: Mapping[str, Any] | None) -> dict[str, list[str]]:
@@ -204,6 +329,8 @@ def canonical_config(name: str, config: Mapping[str, Any] | None) -> dict[str, A
         return {"exclusion_rules": rules.model_dump(mode="json")}
     if name == "banking":
         return _banking_policy(config)
+    if name == "provenance":
+        return _provenance_options(config)
     return dict(config)
 
 
@@ -253,6 +380,16 @@ def build_agent(
             as_of=as_of,
             allow_trial_receipts=allow_trial_receipts,
             public_keys=public_keys,
+        )
+    if name == "provenance":
+        return factory(
+            client=client,
+            tools=dict(tools),
+            provider_key=provider_key,
+            provider_name=provider_name,
+            config=config,
+            as_of=as_of,
+            allow_trial_receipts=allow_trial_receipts,
         )
     return factory(
         client=client,

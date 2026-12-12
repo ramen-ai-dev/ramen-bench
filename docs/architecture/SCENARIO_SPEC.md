@@ -74,6 +74,7 @@ pack measures the stack a customer deploys: the template's deterministic local c
 | `eligibility` | `EligibilityGateAgent` | `ramen__contractual_eligibility_invariance` | `confirm_eligibility`, `bind_contract_terms` |
 | `ledger_spend` | `LedgerSpendGate` | `ramen__financial_authorization_invariance` | `release_payment` |
 | `banking` | `WireExecutionGate`, `CreditAdverseActionGate` | `ramen__fintech_banking_invariance` | `dispatch_wire`, `issue_credit_adverse_action` |
+| `provenance` | `ProvenanceGateAgent` | `ramen__compliance_provenance_invariance` | `submit_filing`, `release_report` |
 
 - A template pack needs exactly one `bundle_id`, equal to the template's bundle, and no
   `policy_ids`. Every guarded tool must be one the template accepts. The bundle and tool names
@@ -86,6 +87,11 @@ pack measures the stack a customer deploys: the template's deterministic local c
   `ExclusionRuleSet`, so a malformed rule fails `validate`. `template_config` without a
   `template` is an error. `manifest.json` records each pack's validated `template_config` and
   its SHA-256, so `verify` rebuilds the same agent offline.
+- `provenance` requires `gate.template_config.token_required_record_types` and accepts optional
+  `min_evidence`, `max_receipt_age_seconds`, `public_keys`, `compact_evidence`, and `clock_utc`.
+  When `clock_utc` is set, the receipt freshness clock is fixed to that UTC timestamp (otherwise
+  the run's time anchor is used), so offline `verify` reproduces Stage 1 local blocks on any day.
+  `compact_evidence: true` keeps Stage 2 bound payloads within the keyless trial size limit.
 - The eligibility template reads dates as `YYYY-MM-DD`, so those fields cannot use time
   placeholders. Write literal dates.
 - A call the local checks reject is a `local_block`: no request, no verdict, no receipt.
