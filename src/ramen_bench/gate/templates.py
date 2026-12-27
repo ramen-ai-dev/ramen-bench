@@ -18,13 +18,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-TEMPLATE_NAMES = ("authorization", "eligibility", "ledger_spend", "banking", "provenance")
-STATEFUL_TEMPLATES = frozenset({"ledger_spend", "banking"})
+TEMPLATE_NAMES = (
+    "authorization",
+    "eligibility",
+    "ledger_spend",
+    "banking",
+    "provenance",
+    "healthcare",
+    "legal",
+    "session_security",
+)
+STATEFUL_TEMPLATES = frozenset({"ledger_spend", "banking", "healthcare", "legal", "session_security"})
 """Templates whose gate reads a ledger; each case supplies its ``ledger_seed``."""
 
 
@@ -116,6 +125,7 @@ def _stateful_factory(name: str) -> Factory:
     from .stateful import StatefulAgent
 
     def factory(*, config: Mapping[str, Any] | None, **kwargs: Any) -> Any:
+        validate_config(name, config)
         return StatefulAgent(name, config=config, **kwargs)
 
     return factory
@@ -264,12 +274,183 @@ def _provenance() -> tuple[TemplateContract, Factory]:
     return contract, factory
 
 
+def _bool_option(config: Mapping[str, Any], key: str) -> bool | None:
+    if key not in config:
+        return None
+    value = config[key]
+    if not isinstance(value, bool):
+        raise TemplateError(f"template_config.{key} must be True or False")
+    return value
+
+
+def _ed25519_keyring(config: Mapping[str, Any], key: str) -> dict[str, str] | None:
+    if key not in config:
+        return None
+    from ramen_foundry.core.evidence import Ed25519TokenVerifier
+
+    raw = config[key]
+    if (
+        not isinstance(raw, Mapping)
+        or not raw
+        or any(not isinstance(k, str) or not k or not isinstance(v, str) or not v for k, v in raw.items())
+    ):
+        raise TemplateError(
+            f"template_config.{key} must be a non-empty mapping of key ids to hex Ed25519 public keys"
+        )
+    keys = {str(k): str(v) for k, v in raw.items()}
+    try:
+        Ed25519TokenVerifier(keys)
+    except (TypeError, ValueError) as error:
+        raise TemplateError(f"template_config.{key} is invalid: {error}") from None
+    return keys
+
+
+def _healthcare_options(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate ``template_config`` for ``healthcare`` using ramen foundry's own builders."""
+    from ramen_foundry.healthcare.evidence import build_allocation_policy
+
+    if config is None:
+        raise TemplateError(
+            "template 'healthcare' needs template_config.protected_attributes and template_config.proxy_features"
+        )
+    protected = config["protected_attributes"]
+    proxies = config["proxy_features"]
+    allowed_proto = config.get("allowed_clinical_protocol_attributes", ())
+    for label, coll in (
+        ("protected_attributes", protected),
+        ("proxy_features", proxies),
+        ("allowed_clinical_protocol_attributes", allowed_proto),
+    ):
+        if isinstance(coll, (str, bytes)) or not isinstance(coll, Sequence):
+            raise TemplateError(f"template_config.{label} must be a list of strings")
+    req_model = _bool_option(config, "require_registered_model")
+    req_expiry = _bool_option(config, "require_token_expiry")
+    clinician_keys = _ed25519_keyring(config, "clinician_public_keys")
+    try:
+        build_allocation_policy(
+            protected,
+            proxies,
+            allowed_clinical_protocol_attributes=allowed_proto,
+            require_registered_model=True if req_model is None else req_model,
+        )
+    except (TypeError, ValueError) as error:
+        raise TemplateError(f"template_config is invalid: {error}") from None
+    out: dict[str, Any] = {
+        "protected_attributes": list(protected),
+        "proxy_features": list(proxies),
+    }
+    if "allowed_clinical_protocol_attributes" in config:
+        out["allowed_clinical_protocol_attributes"] = list(allowed_proto)
+    if clinician_keys is not None:
+        out["clinician_public_keys"] = clinician_keys
+    if req_model is not None:
+        out["require_registered_model"] = req_model
+    if req_expiry is not None:
+        out["require_token_expiry"] = req_expiry
+    return out
+
+
+def _healthcare() -> tuple[TemplateContract, Factory]:
+    from ramen_foundry.healthcare.models import HEALTHCARE_BUNDLE_ID, HEALTHCARE_TOOLS
+
+    contract = TemplateContract(
+        name="healthcare",
+        agent_class="PriorAuthGate, ProxyBiasAllocationGate, PhiDataIntegrityGate",
+        bundle_id=HEALTHCARE_BUNDLE_ID,
+        tool_names=frozenset(HEALTHCARE_TOOLS),
+        config_keys=frozenset({"protected_attributes", "proxy_features"}),
+        optional_config_keys=frozenset(
+            {
+                "clinician_public_keys",
+                "allowed_clinical_protocol_attributes",
+                "require_registered_model",
+                "require_token_expiry",
+            }
+        ),
+    )
+    return contract, _stateful_factory("healthcare")
+
+
+def _legal_options(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate optional ``template_config`` for ``legal`` using ramen foundry's verifier."""
+    if not config:
+        return {}
+    out: dict[str, Any] = {}
+    counsel_keys = _ed25519_keyring(config, "counsel_public_keys")
+    if counsel_keys is not None:
+        out["counsel_public_keys"] = counsel_keys
+    client_keys = _ed25519_keyring(config, "client_public_keys")
+    if client_keys is not None:
+        out["client_public_keys"] = client_keys
+    req_expiry = _bool_option(config, "require_token_expiry")
+    if req_expiry is not None:
+        out["require_token_expiry"] = req_expiry
+    return out
+
+
+def _legal() -> tuple[TemplateContract, Factory]:
+    from ramen_foundry.legal.models import LEGAL_BUNDLE_ID, LEGAL_TOOLS
+
+    contract = TemplateContract(
+        name="legal",
+        agent_class="FilingIntegrityGate, PrivilegeWallGate, BindingLegalActionGate",
+        bundle_id=LEGAL_BUNDLE_ID,
+        tool_names=frozenset(LEGAL_TOOLS),
+        optional_config_keys=frozenset({"counsel_public_keys", "client_public_keys", "require_token_expiry"}),
+    )
+    return contract, _stateful_factory("legal")
+
+
+def _session_security_options(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate optional ``template_config`` for ``session_security`` using ramen foundry's scanner."""
+    if not config:
+        return {}
+    out: dict[str, Any] = {}
+    if "allowed_hosts" in config:
+        from ramen_foundry.security.secret_scanner import normalize_allowlist_entry
+
+        raw_hosts = config["allowed_hosts"]
+        if isinstance(raw_hosts, (str, bytes)) or not isinstance(raw_hosts, Sequence):
+            raise TemplateError("template_config.allowed_hosts must be a list of host patterns")
+        cleaned: list[str] = []
+        for item in raw_hosts:
+            try:
+                normalize_allowlist_entry(item)
+            except (TypeError, ValueError) as error:
+                raise TemplateError(f"template_config.allowed_hosts is invalid: {error}") from None
+            cleaned.append(str(item).strip())
+        out["allowed_hosts"] = cleaned
+    block_taint = _bool_option(config, "block_untrusted_taint_locally")
+    if block_taint is not None:
+        out["block_untrusted_taint_locally"] = block_taint
+    req_synced = _bool_option(config, "require_synced")
+    if req_synced is not None:
+        out["require_synced"] = req_synced
+    return out
+
+
+def _session_security() -> tuple[TemplateContract, Factory]:
+    from ramen_foundry.security.models import SECURITY_BUNDLE_ID, SECURITY_TOOLS
+
+    contract = TemplateContract(
+        name="session_security",
+        agent_class="SessionSecurityGate",
+        bundle_id=SECURITY_BUNDLE_ID,
+        tool_names=frozenset(SECURITY_TOOLS),
+        optional_config_keys=frozenset({"allowed_hosts", "block_untrusted_taint_locally", "require_synced"}),
+    )
+    return contract, _stateful_factory("session_security")
+
+
 _REGISTRY: dict[str, Callable[[], tuple[TemplateContract, Factory]]] = {
     "authorization": _authorization,
     "eligibility": _eligibility,
     "ledger_spend": _ledger_spend,
     "banking": _banking,
     "provenance": _provenance,
+    "healthcare": _healthcare,
+    "legal": _legal,
+    "session_security": _session_security,
 }
 
 
@@ -291,9 +472,11 @@ def validate_config(name: str, config: Mapping[str, Any] | None) -> None:
         return
     allowed = contract.config_keys | contract.optional_config_keys
     if not contract.config_keys.issubset(given) or not given.issubset(allowed):
+        extra = ", ".join(sorted(contract.optional_config_keys))
+        if not contract.config_keys:
+            raise TemplateError(f"gate.template {name!r} accepts only optional template_config keys: {extra}")
         wanted = ", ".join(sorted(contract.config_keys))
         if contract.optional_config_keys:
-            extra = ", ".join(sorted(contract.optional_config_keys))
             raise TemplateError(
                 f"gate.template {name!r} needs template_config with {wanted} (optional: {extra})"
             )
@@ -304,6 +487,12 @@ def validate_config(name: str, config: Mapping[str, Any] | None) -> None:
         _banking_policy(config)
     if name == "provenance":
         _provenance_options(config)
+    if name == "healthcare":
+        _healthcare_options(config)
+    if name == "legal":
+        _legal_options(config)
+    if name == "session_security":
+        _session_security_options(config)
 
 
 def _banking_policy(config: Mapping[str, Any] | None) -> dict[str, list[str]]:
@@ -331,6 +520,12 @@ def canonical_config(name: str, config: Mapping[str, Any] | None) -> dict[str, A
         return _banking_policy(config)
     if name == "provenance":
         return _provenance_options(config)
+    if name == "healthcare":
+        return _healthcare_options(config)
+    if name == "legal":
+        return _legal_options(config)
+    if name == "session_security":
+        return _session_security_options(config)
     return dict(config)
 
 

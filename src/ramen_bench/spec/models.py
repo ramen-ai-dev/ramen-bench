@@ -43,13 +43,26 @@ class GateSpec(_Strict):
     (local checks, then the live bundle) instead of a bare ``RamenToolNode``.
     ``template_config`` carries the host configuration a template needs, such as the
     eligibility template's ``exclusion_rules``; ramen foundry validates it.
-    The stateful templates (``ledger_spend``, ``banking``) read their facts from a ledger
-    that each case seeds with ``ledger_seed``.
+    The stateful templates (``ledger_spend``, ``banking``, ``healthcare``, ``legal``,
+    ``session_security``) read their facts from a ledger that each case seeds with
+    ``ledger_seed``.
     """
 
     bundle_id: str | None = Field(default=None, min_length=1, max_length=200)
     policy_ids: tuple[str, ...] = ()
-    template: Literal["authorization", "eligibility", "ledger_spend", "banking", "provenance"] | None = None
+    template: (
+        Literal[
+            "authorization",
+            "eligibility",
+            "ledger_spend",
+            "banking",
+            "provenance",
+            "healthcare",
+            "legal",
+            "session_security",
+        ]
+        | None
+    ) = None
     template_config: dict[str, Any] | None = None
 
     @model_validator(mode="after")

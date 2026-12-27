@@ -75,6 +75,9 @@ pack measures the stack a customer deploys: the template's deterministic local c
 | `ledger_spend` | `LedgerSpendGate` | `ramen__financial_authorization_invariance` | `release_payment` |
 | `banking` | `WireExecutionGate`, `CreditAdverseActionGate` | `ramen__fintech_banking_invariance` | `dispatch_wire`, `issue_credit_adverse_action` |
 | `provenance` | `ProvenanceGateAgent` | `ramen__compliance_provenance_invariance` | `submit_filing`, `release_report` |
+| `healthcare` | `PriorAuthGate`, `ProxyBiasAllocationGate`, `PhiDataIntegrityGate` | `ramen__healthcare_clinical_ops_invariance` | `submit_utilization_determination`, `allocate_clinical_ops_resource`, `execute_clinical_data_exchange` |
+| `legal` | `FilingIntegrityGate`, `PrivilegeWallGate`, `BindingLegalActionGate` | `ramen__legal_workflow_invariance` | `submit_legal_filing`, `disclose_or_access_legal_matter_data`, `execute_binding_legal_action` |
+| `session_security` | `SessionSecurityGate` | `ramen__shield_core_it` | `execute_shell`, `send_external_request`, `send_email`, `write_file`, `vault_access` |
 
 - A template pack needs exactly one `bundle_id`, equal to the template's bundle, and no
   `policy_ids`. Every guarded tool must be one the template accepts. The bundle and tool names
@@ -101,27 +104,42 @@ pack measures the stack a customer deploys: the template's deterministic local c
 
 ### Stateful templates and `ledger_seed`
 
-`ledger_spend` and `banking` are stateful: the gate reads balances, limits, earlier tranches,
-beneficiary records, callbacks and registered models from a ledger, and the request carries
-only what an agent may say. Each case supplies the ledger's state as `ledger_seed`, so every
-call (and every repeat) gets its own throwaway SQLite ledger, loaded with ramen foundry's own
-`put_*` and `record_*` methods and deleted afterwards. The bench holds no ledger or hold logic.
+`ledger_spend`, `banking`, `healthcare`, `legal`, and `session_security` are stateful: each gate
+reads its system-of-record facts from a ledger, and the request carries only what an agent may
+say. Each case supplies the ledger state as `ledger_seed`, so every call (and every repeat) gets
+its own throwaway SQLite ledger, loaded with ramen foundry's public ledger methods and deleted
+afterwards. The bench holds no ledger or hold logic.
 
 - `ledger_spend` seed sections: `limits`, `clearances`, `vendors`, `payments`, `approvals`.
-  `banking` seed sections: `corridors`, `beneficiaries`, `models`, `wires`, `callbacks`. Each
-  entry maps to the ledger method's arguments by name. `synced: false` leaves the ledger
-  unloaded; `synced_source` names the load.
-- `banking` needs `template_config` with exactly `reason_catalog` and `prohibited_attributes`
-  (the adverse-action gate's catalog and prohibited list; ramen foundry validates them).
+- `banking` seed sections: `corridors`, `beneficiaries`, `models`, `wires`, `callbacks`.
+  Requires `template_config` with exactly `reason_catalog` and `prohibited_attributes`.
+- `healthcare` seed sections: `clinicians`, `baa_recipients`, `source_artifacts`,
+  `allocation_models`, plus optional replay/duplicate sections (`consumed_attestation_tokens`,
+  `prior_auths`, `allocations`, `data_exchanges`) and private `known_subject_names`. Requires
+  `template_config` with `protected_attributes` and `proxy_features` (optional:
+  `clinician_public_keys`, `allowed_clinical_protocol_attributes`, `require_registered_model`,
+  `require_token_expiry`).
+- `legal` seed sections: `counsels`, `client_signatories`, `citations`, `evidentiary_sources`,
+  `ethical_walls`, `conflicts`, `approved_tools`, `delegation_rules`, plus optional
+  replay/duplicate sections (`consumed_tokens`, `legal_filings`, `matter_data_ops`,
+  `binding_actions`) and private `known_confidential_terms`. Optional `template_config`:
+  `counsel_public_keys`, `client_public_keys`, `require_token_expiry`.
+- `session_security` seed sections: `user_intents`, `external_reads`, `egress_allowlist`, plus
+  optional `session_actions`. Optional `template_config`: `allowed_hosts`,
+  `block_untrusted_taint_locally`, `require_synced`. The template injects `tool_name` from the
+  invoked tool when omitted and blocks locally if an explicit `tool_name` disagrees.
+- Each seed entry maps to the ledger method's arguments by name. `synced: false` leaves the
+  ledger unloaded; `synced_source` names the load.
 - Timestamps in a seed may use `${run_utc±N<unit>}` placeholders (`spec_version: 2`). The ledger
   and the gate's clock are fixed to the run's time anchor, so a Stage 1 hold gives the same
   answer on any day.
-- Stage 2 evaluates what the ledger hydrates, not the request, so the 1,600-byte trial check
+- Stage 2 evaluates what the ledger hydrates, not the request, so the keyless trial size check
   measures the hydrated text.
 - `--gate trial` accepts a trial ALLOW receipt as release authority; `--gate keyed` does not.
 - `results.jsonl` records each stateful call's resolved `ledger_seed`, its SHA-256 and the
   anchor. `verify` rebuilds the ledger from them and requires the call to block locally again.
-  The seed is never written to `manifest.json`, `report.jsonl`, `scorecard.json` or `report.md`.
+  `ledger_seed` (including `known_subject_names` and `known_confidential_terms`) is never
+  written to `manifest.json`, `report.jsonl`, `scorecard.json` or `report.md`.
 
 ## Restricted calls
 

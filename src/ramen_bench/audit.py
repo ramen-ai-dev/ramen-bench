@@ -18,9 +18,10 @@ installed ramen foundry must be the version the run recorded in ``manifest.json`
 A template that takes host configuration (the eligibility template's exclusion
 rules) is rebuilt from the ``template_config`` the manifest records for the pack,
 and that config must still match its recorded digest. A stateful template (``ledger_spend``,
-``banking``) is rebuilt from the ``ledger_seed`` and ``as_of`` anchor the entry itself records,
-checked against the recorded digest: a throwaway ledger, loaded from the seed, answers the
-Stage 1 check again with the gate's clock fixed to that anchor.
+``banking``, ``healthcare``, ``legal``, ``session_security``) is rebuilt from the
+``ledger_seed`` and ``as_of`` anchor the entry itself records, checked against the recorded
+digest: a throwaway ledger, loaded from the seed, answers the Stage 1 check again with the
+gate's clock fixed to that anchor.
 """
 
 from __future__ import annotations
