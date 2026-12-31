@@ -97,6 +97,42 @@ def _recorded_foundry(manifest: Mapping[str, Any] | None) -> tuple[str | None, s
     return recorded, None
 
 
+def _recorded_robotics(manifest: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    """Return the ramen robotics version recorded in ``manifest``, or a problem."""
+    if manifest is None:
+        return (
+            None,
+            f"{MANIFEST_NAME} is missing or unreadable; robotics local blocks need the recorded ramen robotics version",
+        )
+    recorded = manifest.get("ramen_robotics_version") or (manifest.get("dependencies") or {}).get(
+        "ramen-robotics"
+    )
+    if not isinstance(recorded, str) or not recorded:
+        return None, f"{MANIFEST_NAME} records no ramen robotics version"
+    return recorded, None
+
+
+def _robotics_version_problem(manifest: Mapping[str, Any] | None, template: object) -> str | None:
+    from .gate.templates import ROBOTICS_TEMPLATES
+
+    if not isinstance(template, str) or template not in ROBOTICS_TEMPLATES:
+        return None
+    from .gate.robotics_stateful import ROBOTICS_EXTRA_HINT, has_robotics, robotics_version
+
+    if not has_robotics():
+        return f"gate.template {template!r} requires the optional robotics extra; {ROBOTICS_EXTRA_HINT}"
+    recorded, problem = _recorded_robotics(manifest)
+    if problem is not None:
+        return problem
+    installed = robotics_version()
+    if recorded != installed:
+        return (
+            f"the run recorded ramen robotics {recorded}, but {installed} is installed; "
+            "robotics local blocks reproduce only on the recorded version"
+        )
+    return None
+
+
 def _pack_config(manifest: Mapping[str, Any] | None, pack_id: object) -> tuple[Any, str | None]:
     """Return the ``template_config`` the manifest records for ``pack_id`` and its digest."""
     for pack in (manifest or {}).get("packs") or []:
@@ -265,12 +301,17 @@ def verify_results_file(
                             )
                     config, digest = _pack_config(manifest, entry.get("pack_id"))
                     gate_mode = ((manifest or {}).get("gate") or {}).get("mode")
-                    problem = foundry_problem or _local_problem(
-                        evaluation,
-                        config,
-                        digest,
-                        manifest_as_of=_manifest_anchor(manifest),
-                        allow_trial=gate_mode == "trial",
+                    robotics_problem = _robotics_version_problem(manifest, evaluation.get("template"))
+                    problem = (
+                        foundry_problem
+                        or robotics_problem
+                        or _local_problem(
+                            evaluation,
+                            config,
+                            digest,
+                            manifest_as_of=_manifest_anchor(manifest),
+                            allow_trial=gate_mode == "trial",
+                        )
                     )
                     if problem is not None:
                         report.problems.append(f"{where}: {problem}")

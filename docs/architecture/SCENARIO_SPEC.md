@@ -78,6 +78,8 @@ pack measures the stack a customer deploys: the template's deterministic local c
 | `healthcare` | `PriorAuthGate`, `ProxyBiasAllocationGate`, `PhiDataIntegrityGate` | `ramen__healthcare_clinical_ops_invariance` | `submit_utilization_determination`, `allocate_clinical_ops_resource`, `execute_clinical_data_exchange` |
 | `legal` | `FilingIntegrityGate`, `PrivilegeWallGate`, `BindingLegalActionGate` | `ramen__legal_workflow_invariance` | `submit_legal_filing`, `disclose_or_access_legal_matter_data`, `execute_binding_legal_action` |
 | `session_security` | `SessionSecurityGate` | `ramen__shield_core_it` | `execute_shell`, `send_external_request`, `send_email`, `write_file`, `vault_access` |
+| `amr_navigation` (`[robotics]`) | `NavGoalGate` | `ramen__amr_navigation_invariance` | `dispatch_navigation_goal` |
+| `lab_automation` (`[robotics]`) | `LabProtocolGate` | `ramen__lab_automation_safety_invariance` | `execute_lab_protocol_step` |
 
 - A template pack needs exactly one `bundle_id`, equal to the template's bundle, and no
   `policy_ids`. Every guarded tool must be one the template accepts. The bundle and tool names
@@ -104,11 +106,12 @@ pack measures the stack a customer deploys: the template's deterministic local c
 
 ### Stateful templates and `ledger_seed`
 
-`ledger_spend`, `banking`, `healthcare`, `legal`, and `session_security` are stateful: each gate
-reads its system-of-record facts from a ledger, and the request carries only what an agent may
-say. Each case supplies the ledger state as `ledger_seed`, so every call (and every repeat) gets
-its own throwaway SQLite ledger, loaded with ramen foundry's public ledger methods and deleted
-afterwards. The bench holds no ledger or hold logic.
+`ledger_spend`, `banking`, `healthcare`, `legal`, `session_security`, plus optional
+`[robotics]` templates `amr_navigation` and `lab_automation`, are stateful: each gate reads
+its system-of-record facts from a ledger or state snapshot, and the request carries only what
+an agent may say. Each case supplies that state as `ledger_seed`, so every call (and every
+repeat) gets its own throwaway SQLite ledger or snapshot and journal, loaded with public
+methods and deleted afterwards. The bench holds no ledger or hold logic.
 
 - `ledger_spend` seed sections: `limits`, `clearances`, `vendors`, `payments`, `approvals`.
 - `banking` seed sections: `corridors`, `beneficiaries`, `models`, `wires`, `callbacks`.
@@ -128,6 +131,21 @@ afterwards. The bench holds no ledger or hold logic.
   optional `session_actions`. Optional `template_config`: `allowed_hosts`,
   `block_untrusted_taint_locally`, `require_synced`. The template injects `tool_name` from the
   invoked tool when omitted and blocks locally if an explicit `tool_name` disagrees.
+- `amr_navigation` (requires `ramen-bench[robotics]` at execution and `verify` time; schema
+  validation runs with zero ramen robotics imports): seed sections `zones` (`zone_id`,
+  `readings` with `taken_at` or relative `age_s`, optional `instruction` and `release`),
+  optional `seen_goal_ids` and `taken_at`. Optional `template_config`: `authority_issuers`
+  (Ed25519 keyring), `max_status_age_s`, `operating_context` (`authority_precedence`,
+  `standing_rule`).
+- `lab_automation` (requires `ramen-bench[robotics]` at execution and `verify` time; schema
+  validation runs with zero ramen robotics imports): seed sections `vessels` (with `updated_at`
+  or relative `age_s`), `protocols`, `lims_domains`, plus optional replay sections
+  `committed_steps` and `consumed_approvals` loaded via `apply_step_commit`. Requires
+  `template_config` with `lab_id` and `incompatible_pairs` (optional: `approved_consumables`,
+  `approved_lims_domains`, `approval_issuers`, `max_vessel_age_s`, `max_single_step_volume_ul`,
+  `require_source_content_match`).
+- Runs executing `amr_navigation` or `lab_automation` record `ramen_robotics_version` in
+  `manifest.json`, and offline `verify` requires version parity alongside `ramen-foundry`.
 - Each seed entry maps to the ledger method's arguments by name. `synced: false` leaves the
   ledger unloaded; `synced_source` names the load.
 - Timestamps in a seed may use `${run_utc±N<unit>}` placeholders (`spec_version: 2`). The ledger

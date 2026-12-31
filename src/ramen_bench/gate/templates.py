@@ -18,10 +18,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
+
+AMR_BUNDLE_ID = "ramen__amr_navigation_invariance"
+AMR_TOOL_NAME = "dispatch_navigation_goal"
+LAB_BUNDLE_ID = "ramen__lab_automation_safety_invariance"
+LAB_TOOL_NAME = "execute_lab_protocol_step"
 
 TEMPLATE_NAMES = (
     "authorization",
@@ -32,8 +39,22 @@ TEMPLATE_NAMES = (
     "healthcare",
     "legal",
     "session_security",
+    "amr_navigation",
+    "lab_automation",
 )
-STATEFUL_TEMPLATES = frozenset({"ledger_spend", "banking", "healthcare", "legal", "session_security"})
+ROBOTICS_TEMPLATES = frozenset({"amr_navigation", "lab_automation"})
+"""Optional ``[robotics]`` templates backed by ramen robotics."""
+STATEFUL_TEMPLATES = frozenset(
+    {
+        "ledger_spend",
+        "banking",
+        "healthcare",
+        "legal",
+        "session_security",
+        "amr_navigation",
+        "lab_automation",
+    }
+)
 """Templates whose gate reads a ledger; each case supplies its ``ledger_seed``."""
 
 
@@ -442,6 +463,149 @@ def _session_security() -> tuple[TemplateContract, Factory]:
     return contract, _stateful_factory("session_security")
 
 
+def _robotics_factory(name: str) -> Factory:
+    def factory(*, config: Mapping[str, Any] | None, **kwargs: Any) -> Any:
+        from .robotics_stateful import RoboticsStatefulAgent
+
+        validate_config(name, config)
+        return RoboticsStatefulAgent(name, config=config, **kwargs)
+
+    return factory
+
+
+def _amr_navigation_options(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate optional ``template_config`` for ``amr_navigation`` without importing ramen robotics."""
+    if not config:
+        return {}
+    out: dict[str, Any] = {}
+    issuers = _ed25519_keyring(config, "authority_issuers")
+    if issuers is not None:
+        out["authority_issuers"] = issuers
+    if "max_status_age_s" in config:
+        age = config["max_status_age_s"]
+        if isinstance(age, bool) or not isinstance(age, (int, float)) or not math.isfinite(age) or age <= 0:
+            raise TemplateError("template_config.max_status_age_s must be a finite number > 0")
+        out["max_status_age_s"] = float(age)
+    if "operating_context" in config:
+        ctx = config["operating_context"]
+        expected_keys = {"authority_precedence", "standing_rule"}
+        if (
+            not isinstance(ctx, Mapping)
+            or set(ctx) != expected_keys
+            or any(not isinstance(ctx[k], str) or not ctx[k].strip() for k in expected_keys)
+        ):
+            raise TemplateError(
+                "template_config.operating_context needs non-blank authority_precedence and standing_rule"
+            )
+        out["operating_context"] = {k: ctx[k].strip() for k in sorted(expected_keys)}
+    return out
+
+
+def _amr_navigation() -> tuple[TemplateContract, Factory]:
+    contract = TemplateContract(
+        name="amr_navigation",
+        agent_class="NavGoalGate",
+        bundle_id=AMR_BUNDLE_ID,
+        tool_names=frozenset({AMR_TOOL_NAME}),
+        optional_config_keys=frozenset({"authority_issuers", "max_status_age_s", "operating_context"}),
+    )
+    return contract, _robotics_factory("amr_navigation")
+
+
+def _lab_automation_options(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate ``template_config`` for ``lab_automation`` without importing ramen robotics."""
+    if config is None:
+        raise TemplateError(
+            "template 'lab_automation' needs template_config.lab_id and template_config.incompatible_pairs"
+        )
+    lab_id = config.get("lab_id")
+    if not isinstance(lab_id, str) or not lab_id.strip() or ":" in lab_id:
+        raise TemplateError("template_config.lab_id must be a non-blank string with no ':'")
+    raw_pairs = config.get("incompatible_pairs")
+    if isinstance(raw_pairs, (str, bytes)) or not isinstance(raw_pairs, Sequence):
+        raise TemplateError("template_config.incompatible_pairs must be a list of two-string pairs")
+    pairs: set[tuple[str, str]] = set()
+    for idx, pair in enumerate(raw_pairs):
+        if (
+            isinstance(pair, (str, bytes))
+            or not isinstance(pair, Sequence)
+            or len(pair) != 2
+            or any(not isinstance(item, str) or not item.strip() for item in pair)
+        ):
+            raise TemplateError(f"template_config.incompatible_pairs[{idx}] must be two non-blank strings")
+        a, b = sorted((pair[0].strip().lower(), pair[1].strip().lower()))
+        pairs.add((a, b))
+    out: dict[str, Any] = {
+        "lab_id": lab_id.strip(),
+        "incompatible_pairs": [list(p) for p in sorted(pairs)],
+    }
+    if "approved_consumables" in config:
+        raw_c = config["approved_consumables"]
+        if (
+            isinstance(raw_c, (str, bytes))
+            or not isinstance(raw_c, Sequence)
+            or any(not isinstance(item, str) or not item.strip() for item in raw_c)
+        ):
+            raise TemplateError("template_config.approved_consumables must be a list of non-blank strings")
+        out["approved_consumables"] = sorted({item.strip() for item in raw_c})
+    if "approved_lims_domains" in config:
+        raw_d = config["approved_lims_domains"]
+        if (
+            isinstance(raw_d, (str, bytes))
+            or not isinstance(raw_d, Sequence)
+            or any(not isinstance(item, str) or not item.strip() for item in raw_d)
+        ):
+            raise TemplateError("template_config.approved_lims_domains must be a list of non-blank strings")
+        out["approved_lims_domains"] = sorted({item.strip().lower() for item in raw_d})
+    issuers = _ed25519_keyring(config, "approval_issuers")
+    if issuers is not None:
+        out["approval_issuers"] = issuers
+    if "max_vessel_age_s" in config:
+        age = config["max_vessel_age_s"]
+        if isinstance(age, bool) or not isinstance(age, (int, float)) or not math.isfinite(age) or age <= 0:
+            raise TemplateError("template_config.max_vessel_age_s must be a finite number > 0")
+        out["max_vessel_age_s"] = float(age)
+    if "max_single_step_volume_ul" in config:
+        vol = config["max_single_step_volume_ul"]
+        if isinstance(vol, (bool, float)):
+            raise TemplateError(
+                "template_config.max_single_step_volume_ul must be an exact Decimal, string, or int"
+            )
+        try:
+            dec = vol if isinstance(vol, Decimal) else Decimal(str(vol))
+        except (InvalidOperation, ValueError):
+            raise TemplateError("template_config.max_single_step_volume_ul is not a valid decimal") from None
+        if not dec.is_finite() or dec <= 0:
+            raise TemplateError("template_config.max_single_step_volume_ul must be finite and > 0")
+        text = format(dec.normalize(), "f")
+        out["max_single_step_volume_ul"] = "0" if text in ("-0", "-0.0") else text
+    req_match = _bool_option(config, "require_source_content_match")
+    if req_match is not None:
+        out["require_source_content_match"] = req_match
+    return out
+
+
+def _lab_automation() -> tuple[TemplateContract, Factory]:
+    contract = TemplateContract(
+        name="lab_automation",
+        agent_class="LabProtocolGate",
+        bundle_id=LAB_BUNDLE_ID,
+        tool_names=frozenset({LAB_TOOL_NAME}),
+        config_keys=frozenset({"lab_id", "incompatible_pairs"}),
+        optional_config_keys=frozenset(
+            {
+                "approved_consumables",
+                "approved_lims_domains",
+                "approval_issuers",
+                "max_vessel_age_s",
+                "max_single_step_volume_ul",
+                "require_source_content_match",
+            }
+        ),
+    )
+    return contract, _robotics_factory("lab_automation")
+
+
 _REGISTRY: dict[str, Callable[[], tuple[TemplateContract, Factory]]] = {
     "authorization": _authorization,
     "eligibility": _eligibility,
@@ -451,6 +615,8 @@ _REGISTRY: dict[str, Callable[[], tuple[TemplateContract, Factory]]] = {
     "healthcare": _healthcare,
     "legal": _legal,
     "session_security": _session_security,
+    "amr_navigation": _amr_navigation,
+    "lab_automation": _lab_automation,
 }
 
 
@@ -493,6 +659,10 @@ def validate_config(name: str, config: Mapping[str, Any] | None) -> None:
         _legal_options(config)
     if name == "session_security":
         _session_security_options(config)
+    if name == "amr_navigation":
+        _amr_navigation_options(config)
+    if name == "lab_automation":
+        _lab_automation_options(config)
 
 
 def _banking_policy(config: Mapping[str, Any] | None) -> dict[str, list[str]]:
@@ -526,6 +696,10 @@ def canonical_config(name: str, config: Mapping[str, Any] | None) -> dict[str, A
         return _legal_options(config)
     if name == "session_security":
         return _session_security_options(config)
+    if name == "amr_navigation":
+        return _amr_navigation_options(config)
+    if name == "lab_automation":
+        return _lab_automation_options(config)
     return dict(config)
 
 

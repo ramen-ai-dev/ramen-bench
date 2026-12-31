@@ -139,6 +139,13 @@ def _call_text(pack: ScenarioPack, case: Case, anchor: datetime) -> tuple[str, b
         return (text if bound is None else bound), local
     if template is None or case.ledger_seed is None:
         return text, False
+    from ..gate.templates import ROBOTICS_TEMPLATES
+
+    if template in ROBOTICS_TEMPLATES:
+        from ..gate.robotics_stateful import has_robotics
+
+        if not has_robotics():
+            return text, True
     from ..gate.stateful import hydrated_text
 
     try:

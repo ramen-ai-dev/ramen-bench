@@ -611,7 +611,14 @@ def open_ledger(name: str, seed: Mapping[str, Any], as_of: datetime) -> Iterator
 
 
 def validate_seed(name: str, seed: Mapping[str, Any]) -> None:
-    """Raise :class:`SeedError` unless ramen foundry's ledger accepts ``seed``."""
+    """Raise :class:`SeedError` unless the template accepts ``seed``."""
+    from .templates import ROBOTICS_TEMPLATES
+
+    if name in ROBOTICS_TEMPLATES:
+        from .robotics_stateful import validate_robotics_seed
+
+        validate_robotics_seed(name, seed)
+        return
     from .._time import utc_now
 
     moment = datetime.fromisoformat(utc_now().replace("Z", "+00:00"))
@@ -1038,9 +1045,16 @@ def hydrated_text(
 ) -> str | None:
     """The text ramen ai would evaluate for this call, or ``None`` when a Stage 1 hold stops it.
 
-    Built with ramen foundry's own request parsers and hydration functions, so the size
-    check at load time sees what a live run sends.
+    Built with ramen foundry's (or optional ramen robotics') own request parsers and hydration
+    functions, so the size check at load time sees what a live run sends.
     """
+    from .templates import ROBOTICS_TEMPLATES
+
+    if name in ROBOTICS_TEMPLATES:
+        from .robotics_stateful import hydrated_robotics_text
+
+        return hydrated_robotics_text(name, tool_name, arguments, seed, config, as_of)
+
     from ramen_foundry.core._dispatch import evaluated_payload
 
     cfg = config or {}

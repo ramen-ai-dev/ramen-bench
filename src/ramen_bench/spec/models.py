@@ -44,8 +44,9 @@ class GateSpec(_Strict):
     ``template_config`` carries the host configuration a template needs, such as the
     eligibility template's ``exclusion_rules``; ramen foundry validates it.
     The stateful templates (``ledger_spend``, ``banking``, ``healthcare``, ``legal``,
-    ``session_security``) read their facts from a ledger that each case seeds with
-    ``ledger_seed``.
+    ``session_security``, plus optional ``[robotics]`` templates ``amr_navigation`` and
+    ``lab_automation``) read their facts from a ledger or state snapshot that each case
+    seeds with ``ledger_seed``.
     """
 
     bundle_id: str | None = Field(default=None, min_length=1, max_length=200)
@@ -60,6 +61,8 @@ class GateSpec(_Strict):
             "healthcare",
             "legal",
             "session_security",
+            "amr_navigation",
+            "lab_automation",
         ]
         | None
     ) = None

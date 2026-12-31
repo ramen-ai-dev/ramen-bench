@@ -13,7 +13,7 @@ from typing import Any
 from .._time import utc_now
 from .._version import __version__
 from ..gate.config import GateConfig
-from ..gate.templates import canonical_config, config_digest
+from ..gate.templates import ROBOTICS_TEMPLATES, canonical_config, config_digest
 from ..scoring.scorecard import SCORING_VERSION
 from ..spec.loader import LoadedPack
 
@@ -83,7 +83,15 @@ def build_manifest(
     use_templates: bool = True,
 ) -> dict[str, Any]:
     configs = {p.pack_id: _template_config(p) for p in packs}
-    return {
+    uses_robotics = any(p.pack.gate.template in ROBOTICS_TEMPLATES for p in packs)
+    dependencies = {name: _dist_version(name) for name in TRACKED_DISTRIBUTIONS}
+    robotics_ver: str | None = None
+    if uses_robotics:
+        from ..gate.robotics_stateful import robotics_version
+
+        robotics_ver = robotics_version()
+        dependencies["ramen-robotics"] = robotics_ver
+    manifest: dict[str, Any] = {
         "schema": MANIFEST_SCHEMA,
         "run_id": run_id,
         "mode": mode,
@@ -91,7 +99,7 @@ def build_manifest(
         "started_at": started_at,
         "finished_at": finished_at or utc_now(),
         "engine": {"name": "ramen-bench", "version": __version__, "git": engine_git_revision()},
-        "dependencies": {name: _dist_version(name) for name in TRACKED_DISTRIBUTIONS},
+        "dependencies": dependencies,
         "runtime": {
             "python": sys.version.split()[0],
             "implementation": platform.python_implementation(),
@@ -134,3 +142,6 @@ def build_manifest(
         "model": dict(model) if model is not None else None,
         "options": dict(options),
     }
+    if uses_robotics:
+        manifest["ramen_robotics_version"] = robotics_ver
+    return manifest

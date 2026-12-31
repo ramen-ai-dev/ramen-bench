@@ -31,7 +31,7 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 PATH_PATTERN = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[a-z][a-z0-9._-]*|[A-Za-z]:\\Users\\)")
 
-# ramen foundry and ramen-ai-core own these; ramen bench imports them.
+# ramen foundry, ramen robotics, and ramen-ai-core own these; ramen bench imports them.
 CORE_DEFINITION = re.compile(
     r"^\s*(?:class\s+(?:TrialComplianceClient|RamenToolNode|RamenTrialClient|RamenClient|ToolInvocation"
     r"|GovernedToolAgent|AuthorizationGateAgent|EligibilityGateAgent|ExclusionRuleSet|ExclusionRule"
@@ -43,10 +43,12 @@ CORE_DEFINITION = re.compile(
     r"|Ed25519TokenVerifier|BrainHarness|SqliteCheckpointStore|HttpOpenAiLlmAdapter|FoundryMemoryPort"
     r"|PairPipeline|PriorAuthGate|ProxyBiasAllocationGate|PhiDataIntegrityGate|SqliteHealthcareLedger"
     r"|HealthcareLedger|FilingIntegrityGate|PrivilegeWallGate|BindingLegalActionGate|SqliteLegalLedger"
-    r"|LegalLedger|SessionSecurityGate|SqliteSessionTaintLedger|SessionTaintLedger)\b"
+    r"|LegalLedger|SessionSecurityGate|SqliteSessionTaintLedger|SessionTaintLedger"
+    r"|NavGoalGate|LabProtocolGate|SqliteVesselStateLedger|VesselStateLedger|RoboticsGate)\b"
     r"|def\s+(?:signed_verdict_problem|signed_allow_problem|is_trial_receipt_id|verify_receipt|verify_journal"
     r"|parse_payment_request|parse_wire_request|parse_notice_request|parse_claim_request|wire_signing_payload"
-    r"|scan_safe_harbor_phi|scan_privilege_markers|scan_secrets_and_egress)\b)",
+    r"|scan_safe_harbor_phi|scan_privilege_markers|scan_secrets_and_egress"
+    r"|check_goal|run_lab_prechecks|verify_restricted_approval)\b)",
     re.MULTILINE,
 )
 
