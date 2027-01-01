@@ -6,6 +6,7 @@ file 0600. Known secret values are removed from every record before it is writte
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -28,13 +29,20 @@ def new_run_id() -> str:
 
 
 def _write_private(path: Path, data: str, *, append: bool) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
+    if path.is_symlink():
+        raise OSError(f"refusing to write through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags, 0o600)
     with os.fdopen(descriptor, "a" if append else "w", encoding="utf-8") as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
-    os.chmod(path, 0o600)
+        if hasattr(os, "fchmod"):
+            with contextlib.suppress(OSError):
+                os.fchmod(handle.fileno(), 0o600)
+    if not hasattr(os, "fchmod"):
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o600)
 
 
 class RunDir:
@@ -48,10 +56,13 @@ class RunDir:
     @classmethod
     def create(cls, out: str | os.PathLike[str], run_id: str, secrets: Iterable[str | None] = ()) -> RunDir:
         base = Path(out)
+        if base.is_symlink():
+            raise OSError(f"refusing to write run directory through symlink: {base}")
         base.mkdir(parents=True, exist_ok=True)
         path = base / run_id
         path.mkdir(mode=0o700)  # fails if the run id already exists
-        os.chmod(path, 0o700)
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
         return cls(path, secrets)
 
     def _clean(self, record: Mapping[str, Any]) -> Any:

@@ -30,6 +30,7 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         rf"\g<1>\g<2>{REDACTED}",
     ),
     (re.compile(r"\bramen_ak_[A-Za-z0-9_-]{8,}"), REDACTED),
+    (re.compile(r"\brmn_[A-Za-z0-9_-]{8,}"), REDACTED),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), REDACTED),
 )

@@ -179,10 +179,21 @@ class Gate:
         """Run totals of every keyed 429 this gate saw."""
         return summarize(self.rate_limit_events)
 
-    def _record(self, event: RateLimitEvent) -> None:
-        self.rate_limit_events.append(event)
+    def _scrub_event(self, event: RateLimitEvent) -> RateLimitEvent:
+        return replace(
+            event,
+            code=self._clean(event.code),
+            scope=self._clean(event.scope) if event.scope is not None else None,
+            window=self._clean(event.window) if event.window is not None else None,
+            stop_reason=self._clean(event.stop_reason) if event.stop_reason is not None else None,
+        )
+
+    def _record(self, event: RateLimitEvent) -> RateLimitEvent:
+        cleaned = self._scrub_event(event)
+        self.rate_limit_events.append(cleaned)
         if self._notify is not None:
-            self._notify(event.notice(self.config.max_429_retries))
+            self._notify(self._clean(cleaned.notice(self.config.max_429_retries)))
+        return cleaned
 
     def evaluate(
         self,
@@ -259,8 +270,8 @@ class Gate:
                 max_wait_s=self.config.max_retry_wait_s,
                 executed=bool(ran),
             )
+            event = self._record(event)
             events.append(event)
-            self._record(event)
             if event.action == "stop":
                 assert event.stop_reason is not None
                 self.limit_reached = True

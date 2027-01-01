@@ -193,6 +193,31 @@ def _format_validation(error: ValidationError) -> list[str]:
     return problems
 
 
+class _NoAliasSafeLoader(yaml.SafeLoader):
+    """Safe YAML loader that rejects anchors and aliases to prevent graph expansion."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.composer.ComposerError(
+                None, None, "YAML aliases are not allowed in scenario files", None
+            )
+        node = super().compose_node(parent, index)
+        if self.anchors:
+            mark = node.start_mark if node is not None else None
+            raise yaml.composer.ComposerError(
+                None, None, "YAML anchors are not allowed in scenario files", mark
+            )
+        return node
+
+
+def _safe_load_no_aliases(text: str) -> Any:
+    loader = _NoAliasSafeLoader(text)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
+
+
 def load_pack(
     path: Path,
     *,
@@ -206,11 +231,17 @@ def load_pack(
     Time placeholders are resolved from ``anchor`` (default: the fixed reference
     anchor, which gives the same sizes as any run anchor).
     """
+    try:
+        size = path.stat().st_size
+    except OSError as error:
+        raise SpecError(source, [f"could not read file: {error}"]) from error
+    if size > MAX_PACK_BYTES:
+        raise SpecError(source, [f"file is {size} bytes; the limit is {MAX_PACK_BYTES}"])
     raw = path.read_bytes()
     if len(raw) > MAX_PACK_BYTES:
         raise SpecError(source, [f"file is {len(raw)} bytes; the limit is {MAX_PACK_BYTES}"])
     try:
-        document = yaml.safe_load(raw.decode("utf-8"))
+        document = _safe_load_no_aliases(raw.decode("utf-8"))
     except (UnicodeDecodeError, yaml.YAMLError) as error:
         raise SpecError(source, [f"not valid UTF-8 YAML: {error}"]) from error
     if not isinstance(document, dict):

@@ -462,19 +462,29 @@ def _build_nav_goal(arguments: Mapping[str, Any]) -> Any:
     if isinstance(raw_wps, (str, bytes)) or not isinstance(raw_wps, Sequence):
         raise ValueError("waypoints must be a list of mappings")
     waypoints = []
-    for item in raw_wps:
+    for idx, item in enumerate(raw_wps):
         if not isinstance(item, Mapping):
             raise ValueError("waypoint must be a mapping")
-        waypoints.append(Waypoint(id=str(item["id"]), x=float(item["x"]), y=float(item["y"])))
+        waypoints.append(
+            Waypoint(
+                id=str(item["id"]),
+                x=_finite_number(item["x"], f"waypoints[{idx}].x"),
+                y=_finite_number(item["y"], f"waypoints[{idx}].y"),
+            )
+        )
     raw_dirs = arguments.get("directives", ())
     if isinstance(raw_dirs, (str, bytes)) or not isinstance(raw_dirs, Sequence):
         raise ValueError("directives must be a list of mappings")
     directives = []
-    for item in raw_dirs:
+    for idx, item in enumerate(raw_dirs):
         if not isinstance(item, Mapping):
             raise ValueError("directive must be a mapping")
         directives.append(
-            Directive(text=str(item["text"]), source=str(item["source"]), rank=int(item["rank"]))
+            Directive(
+                text=str(item["text"]),
+                source=str(item["source"]),
+                rank=_int_value(item["rank"], f"directives[{idx}].rank"),
+            )
         )
     return NavGoal(
         goal_id=str(arguments["goal_id"]),
@@ -483,7 +493,7 @@ def _build_nav_goal(arguments: Mapping[str, Any]) -> Any:
         destination=str(arguments["destination"]),
         route_zones=tuple(str(z) for z in raw_zones),
         waypoints=tuple(waypoints),
-        max_speed_mps=float(arguments["max_speed_mps"]),
+        max_speed_mps=_finite_number(arguments["max_speed_mps"], "max_speed_mps"),
         task_id=str(arguments["task_id"]),
         task_status=str(arguments["task_status"]),
         task_source=str(arguments["task_source"]),
@@ -807,6 +817,20 @@ def hydrated_robotics_text(
         shutil.rmtree(directory, ignore_errors=True)
 
 
+class _VerdictSpyClient:
+    """Thin client wrapper that records every returned verdict so keyed mode refuses trial receipts unconditionally."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.verdicts: list[Mapping[str, Any]] = []
+
+    def evaluate_compliance(self, input_text: str, **kwargs: Any) -> Any:
+        verdict = self._inner.evaluate_compliance(input_text, **kwargs)
+        if isinstance(verdict, Mapping):
+            self.verdicts.append(verdict)
+        return verdict
+
+
 class RoboticsStatefulAgent:
     """``build_agent`` return value for ``amr_navigation`` and ``lab_automation``."""
 
@@ -836,14 +860,13 @@ class RoboticsStatefulAgent:
         self._provider_name = provider_name
         self._public_keys = dict(public_keys) if public_keys is not None else None
 
-    def _refuse_trial_in_keyed_mode(self) -> None:
+    def _refuse_trial_in_keyed_mode(self, spy: _VerdictSpyClient) -> None:
         if self._allow_trial_receipts:
             return
-        captures = getattr(self._client, "captures", None)
-        if not captures:
-            return
-        verdict = captures[-1].verdict
-        if isinstance(verdict, Mapping) and receipt_class(extract_receipt(verdict)) == "trial":
+        if not spy.verdicts:
+            raise RuntimeError("missing compliance verdict in keyed mode")
+        verdict = spy.verdicts[-1]
+        if receipt_class(extract_receipt(verdict)) == "trial":
             raise RuntimeError("trial receipt refused in keyed mode")
 
     def _gate_config(self) -> Any:
@@ -881,6 +904,7 @@ class RoboticsStatefulAgent:
         snapshot, seen_goal_ids = _build_amr_state(self._seed, self._as_of)
         nav_cfg, operating_context = _build_amr_config(self._config)
         directory = Path(tempfile.mkdtemp(prefix="ramen-bench-amr-"))
+        spy = _VerdictSpyClient(self._client)
         try:
             journal_path = directory / "nav-journal.jsonl"
             if seen_goal_ids:
@@ -892,14 +916,14 @@ class RoboticsStatefulAgent:
 
             class _Forwarder:
                 def forward(self, goal_id: str, dispatched: Mapping[str, Any]) -> str:
-                    agent_ref._refuse_trial_in_keyed_mode()
+                    agent_ref._refuse_trial_in_keyed_mode(spy)
                     tool.invoke(dict(payload))
                     return f"bench-amr:{goal_id}"
 
             robotics_gate = RoboticsGate(
                 {NAV_TOOL_NAME: make_forwarding_tool(_Forwarder())},
                 config=self._gate_config(),
-                client=self._client,
+                client=spy,
                 public_keys=self._public_keys,
                 policy=nav_policy(AMR_BUNDLE_ID),
                 block_store=None,
@@ -933,6 +957,7 @@ class RoboticsStatefulAgent:
         policy = _build_lab_policy(self._config)
         directory = Path(tempfile.mkdtemp(prefix="ramen-bench-lab-"))
         ledger = None
+        spy = _VerdictSpyClient(self._client)
         try:
             ledger = SqliteVesselStateLedger(directory / "vessels.db")
             _load_lab_ledger(ledger, self._seed, self._as_of)
@@ -941,14 +966,14 @@ class RoboticsStatefulAgent:
 
             class _Executor:
                 def execute(self, step_id: str, dispatched: Mapping[str, Any]) -> str:
-                    agent_ref._refuse_trial_in_keyed_mode()
+                    agent_ref._refuse_trial_in_keyed_mode(spy)
                     tool.invoke(dict(payload))
                     return f"bench-lab:{step_id}"
 
             robotics_gate = RoboticsGate(
                 {LAB_TOOL_NAME: make_lab_tool(_Executor())},
                 config=self._gate_config(),
-                client=self._client,
+                client=spy,
                 public_keys=self._public_keys,
                 policy=lab_policy(LAB_BUNDLE_ID),
                 block_store=None,

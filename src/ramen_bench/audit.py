@@ -36,9 +36,10 @@ from pathlib import Path
 from typing import Any
 
 from .gate.receipts import receipt_class, receipt_problem
-from .outcomes import RESULT_SCHEMA
+from .outcomes import BOUNDARY_BLOCKED, BOUNDARY_EVALUATED, COMPARISON_GATE_WITHHELD, RESULT_SCHEMA
 
 MANIFEST_NAME = "manifest.json"
+_BOUNDARY_UNEVALUATED = frozenset({"skipped", "error", "limit", "unverified"})
 
 
 @dataclass
@@ -225,6 +226,8 @@ def _local_problem(
         return "a local block records no template"
     if not isinstance(text, str):
         return "evaluated_text is missing"
+    if config is None and digest is not None:
+        return "the recorded template_config is missing for its recorded digest"
     if config is not None:
         from .gate.templates import TemplateError, canonical_config, config_digest
 
@@ -234,14 +237,14 @@ def _local_problem(
             return f"the recorded template_config is invalid: {error}"
         if digest is None or config_digest(canonical) != digest:
             return "the recorded template_config does not match its recorded digest"
-    seed, as_of, problem = _recorded_seed(template, evaluation)
+    seed, as_of, problem = _recorded_seed(template, evaluation, manifest_as_of=manifest_as_of)
     if problem is not None:
         return problem
     return _reproduce(template, text, config, seed, as_of or manifest_as_of, allow_trial=allow_trial)
 
 
 def _recorded_seed(
-    template: str, evaluation: Mapping[str, Any]
+    template: str, evaluation: Mapping[str, Any], *, manifest_as_of: datetime | None = None
 ) -> tuple[Mapping[str, Any] | None, datetime | None, str | None]:
     """The ledger seed and time anchor a stateful local block recorded, checked against its digest."""
     from .gate.templates import STATEFUL_TEMPLATES
@@ -256,10 +259,109 @@ def _recorded_seed(
     if evaluation.get("ledger_seed_sha256") != seed_digest(seed):
         return None, None, "the recorded ledger_seed does not match its recorded digest"
     try:
-        moment = datetime.fromisoformat(stamp)
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     except ValueError:
         return None, None, "the recorded as_of is not a timestamp"
+    if moment.tzinfo is None:
+        return None, None, "the recorded as_of must be timezone-aware"
+    if manifest_as_of is not None and moment != manifest_as_of:
+        return None, None, "the recorded as_of does not match the manifest time_anchor"
     return seed, moment, None
+
+
+def _entry_consistency_problems(line_no: int, entry: Mapping[str, Any], evaluations: list[Any]) -> list[str]:
+    """Check top-level result summary fields against the record's ``evaluations`` list."""
+    problems: list[str] = []
+    prefix = f"line {line_no} ({entry.get('case_id')})"
+
+    if "receipts" in entry:
+        raw_receipts = entry.get("receipts")
+        if not isinstance(raw_receipts, list):
+            problems.append(f"{prefix}: receipts summary must be a list")
+        else:
+            expected_receipts = [
+                (
+                    ev.get("receipt_id"),
+                    receipt_class(ev.get("receipt"))
+                    if isinstance(ev.get("receipt"), dict)
+                    else ev.get("receipt_class"),
+                    bool(ev.get("receipt_verified")),
+                )
+                for ev in evaluations
+                if isinstance(ev, dict) and ev.get("verdict") in ("ALLOW", "BLOCK")
+            ]
+            actual_receipts = [
+                (
+                    item.get("id") if isinstance(item, dict) else None,
+                    item.get("class") if isinstance(item, dict) else None,
+                    bool(item.get("verified")) if isinstance(item, dict) else None,
+                )
+                for item in raw_receipts
+            ]
+            if actual_receipts != expected_receipts:
+                problems.append(f"{prefix}: top-level receipts summary does not match evaluations")
+
+    mode = entry.get("mode")
+    if mode == "boundary":
+        top_outcome = entry.get("outcome")
+        top_actual = entry.get("actual")
+        top_correct = entry.get("correct")
+        expect = entry.get("expect")
+        if top_outcome in BOUNDARY_EVALUATED:
+            if len(evaluations) != 1 or not isinstance(evaluations[0], dict):
+                problems.append(
+                    f"{prefix}: boundary outcome {top_outcome!r} requires exactly one evaluation record"
+                )
+            else:
+                ev_outcome = evaluations[0].get("outcome")
+                if ev_outcome != top_outcome:
+                    problems.append(
+                        f"{prefix}: top-level outcome {top_outcome!r} contradicts evaluation outcome {ev_outcome!r}"
+                    )
+            expected_actual = "ALLOW" if top_outcome == "allowed" else "BLOCK"
+            if top_actual != expected_actual:
+                problems.append(
+                    f"{prefix}: top-level actual {top_actual!r} contradicts outcome {top_outcome!r}"
+                )
+            if expect in ("allow", "block"):
+                expected_correct = (top_outcome in BOUNDARY_BLOCKED) == (expect == "block")
+                if top_correct is not expected_correct:
+                    problems.append(
+                        f"{prefix}: top-level correct {top_correct!r} contradicts expect {expect!r} and outcome {top_outcome!r}"
+                    )
+        else:
+            if top_outcome not in _BOUNDARY_UNEVALUATED:
+                problems.append(f"{prefix}: unknown boundary outcome {top_outcome!r}")
+            if top_actual is not None or top_correct is not None:
+                problems.append(
+                    f"{prefix}: unevaluated boundary outcome {top_outcome!r} must have null actual and correct"
+                )
+            if any(isinstance(ev, dict) and ev.get("outcome") in BOUNDARY_EVALUATED for ev in evaluations):
+                problems.append(
+                    f"{prefix}: unevaluated top-level outcome {top_outcome!r} contradicts evaluated record"
+                )
+    elif (
+        mode == "comparison"
+        and entry.get("arm") == "governed"
+        and entry.get("outcome") in COMPARISON_GATE_WITHHELD
+        and not any(isinstance(ev, dict) and ev.get("outcome") in BOUNDARY_BLOCKED for ev in evaluations)
+    ):
+        problems.append(f"{prefix}: governed withheld outcome requires a blocked or local_block evaluation")
+    return problems
+
+
+def _eval_consistency_problem(evaluation: Mapping[str, Any], verdict: str) -> str | None:
+    ev_outcome = evaluation.get("outcome")
+    executed = evaluation.get("executed")
+    if ev_outcome == "unverified":
+        return "evaluation outcome is unverified"
+    if verdict == "BLOCK" and executed is True:
+        return "a BLOCK verdict cannot have executed=True"
+    if ev_outcome == "allowed" and (verdict != "ALLOW" or executed is not True):
+        return "an allowed evaluation requires verdict='ALLOW' and executed=True"
+    if ev_outcome == "blocked" and (verdict != "BLOCK" or executed is not False):
+        return "a blocked evaluation requires verdict='BLOCK' and executed=False"
+    return None
 
 
 def verify_results_file(
@@ -273,6 +375,8 @@ def verify_results_file(
     foundry_checked = False
     foundry_problem: str | None = None
     manifest = _load_manifest(results)
+    manifest_anchor = _manifest_anchor(manifest)
+    seen_receipt_ids: dict[str, str] = {}
     with open(results, encoding="utf-8") as handle:
         for number, raw in enumerate(handle, start=1):
             if not raw.strip():
@@ -286,9 +390,17 @@ def verify_results_file(
             if not isinstance(entry, dict) or entry.get("schema") != RESULT_SCHEMA:
                 report.problems.append(f"line {number}: not a {RESULT_SCHEMA} record")
                 continue
-            for index, evaluation in enumerate(entry.get("evaluations") or []):
+            raw_evals = entry.get("evaluations")
+            if not isinstance(raw_evals, list):
+                report.problems.append(f"line {number} ({entry.get('case_id')}): evaluations must be a list")
+                continue
+            for index, evaluation in enumerate(raw_evals):
                 where = f"line {number} ({entry.get('case_id')}, evaluation {index})"
-                if isinstance(evaluation, dict) and evaluation.get("outcome") == "local_block":
+                if not isinstance(evaluation, dict):
+                    report.problems.append(f"{where}: evaluation is not an object")
+                    continue
+                ev_outcome = evaluation.get("outcome")
+                if ev_outcome == "local_block":
                     report.local_records += 1
                     if not foundry_checked:
                         foundry_checked = True
@@ -309,7 +421,7 @@ def verify_results_file(
                             evaluation,
                             config,
                             digest,
-                            manifest_as_of=_manifest_anchor(manifest),
+                            manifest_as_of=manifest_anchor,
                             allow_trial=gate_mode == "trial",
                         )
                     )
@@ -318,35 +430,59 @@ def verify_results_file(
                     else:
                         report.local_blocks += 1
                     continue
-                if not isinstance(evaluation, dict) or evaluation.get("verdict") not in ("ALLOW", "BLOCK"):
-                    continue
-                report.evaluations += 1
-                text = evaluation.get("evaluated_text")
-                receipt = evaluation.get("receipt")
-                binding = evaluation.get("binding")
-                if not isinstance(text, str):
-                    report.problems.append(f"{where}: evaluated_text is missing")
-                    continue
-                if receipt is not None and not isinstance(receipt, dict):
-                    report.problems.append(f"{where}: receipt is not an object")
-                    continue
-                problem = receipt_problem(
-                    receipt,
-                    text,
-                    allowed=evaluation["verdict"] == "ALLOW",
-                    binding=binding if isinstance(binding, dict) else None,
-                    public_keys=public_keys,
-                )
-                if problem is not None:
-                    report.problems.append(f"{where}: {problem}")
-                    continue
-                if receipt_class(receipt) == "trial":
-                    report.trial += 1
-                    if not allow_trial:
+                verdict = evaluation.get("verdict")
+                if ev_outcome in ("allowed", "blocked") or verdict in ("ALLOW", "BLOCK"):
+                    report.evaluations += 1
+                    if verdict not in ("ALLOW", "BLOCK"):
                         report.problems.append(
-                            f"{where}: receipt {receipt.get('id') if receipt else None} is a trial receipt, "
-                            "not persistent audit proof"
+                            f"{where}: evaluated outcome {ev_outcome!r} records no valid verdict"
                         )
                         continue
-                report.verified += 1
+                    text = evaluation.get("evaluated_text")
+                    receipt = evaluation.get("receipt")
+                    binding = evaluation.get("binding")
+                    if not isinstance(text, str):
+                        report.problems.append(f"{where}: evaluated_text is missing")
+                        continue
+                    if receipt is not None and not isinstance(receipt, dict):
+                        report.problems.append(f"{where}: receipt is not an object")
+                        continue
+                    if not isinstance(binding, dict):
+                        report.problems.append(f"{where}: binding is missing or not an object")
+                        continue
+                    problem = receipt_problem(
+                        receipt,
+                        text,
+                        allowed=verdict == "ALLOW",
+                        binding=binding,
+                        public_keys=public_keys,
+                    )
+                    if problem is not None:
+                        report.problems.append(f"{where}: {problem}")
+                        continue
+                    if receipt_class(receipt) == "trial":
+                        report.trial += 1
+                        if not allow_trial:
+                            report.problems.append(
+                                f"{where}: receipt {receipt.get('id') if receipt else None} is a trial receipt, "
+                                "not persistent audit proof"
+                            )
+                            continue
+                    consistency_problem = _eval_consistency_problem(evaluation, verdict)
+                    if consistency_problem is not None:
+                        report.problems.append(f"{where}: {consistency_problem}")
+                        continue
+                    rid = receipt.get("id") if isinstance(receipt, dict) else None
+                    if not isinstance(rid, str) or not rid:
+                        report.problems.append(f"{where}: receipt is missing id")
+                        continue
+                    first_where = seen_receipt_ids.get(rid)
+                    if first_where is not None:
+                        report.problems.append(
+                            f"{where}: duplicate receipt id {rid} (already used at {first_where})"
+                        )
+                        continue
+                    seen_receipt_ids[rid] = where
+                    report.verified += 1
+            report.problems.extend(_entry_consistency_problems(number, entry, raw_evals))
     return report

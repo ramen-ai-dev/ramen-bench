@@ -50,24 +50,45 @@ def _inside_git_worktree(path: Path) -> bool:
     return any((parent / ".git").exists() for parent in (path, *path.parents))
 
 
-def heldout_problems(root: Path) -> list[str]:
+def heldout_problems(root: Path, *, raw_path: Path | None = None) -> list[str]:
     """Return why ``root`` may not hold private packs, or an empty list."""
+    if raw_path is not None and raw_path.is_symlink():
+        return [f"{HELDOUT_LABEL}: held-out directory may not be a symlink"]
     if not root.is_dir():
         return [f"{HELDOUT_LABEL}: not a directory"]
     problems: list[str] = []
     if _inside_git_worktree(root):
         problems.append(f"{HELDOUT_LABEL}: held-out packs must live outside any git working tree")
-    if os.name == "posix":
-        for current, dirs, files in os.walk(root):
-            here = Path(current)
-            label = HELDOUT_LABEL + ("/" + here.relative_to(root).as_posix() if here != root else "")
-            if stat.S_IMODE(here.stat().st_mode) & 0o077:
-                problems.append(f"{label}: directory must be chmod 700")
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
-            for name in files:
-                if stat.S_IMODE((here / name).stat().st_mode) & 0o077:
-                    problems.append(f"{label}/{name}: file must be chmod 600")
+    for current, dirs, files in os.walk(root, followlinks=False):
+        here = Path(current)
+        label = HELDOUT_LABEL + ("/" + here.relative_to(root).as_posix() if here != root else "")
+        if os.name == "posix" and stat.S_IMODE(here.stat().st_mode) & 0o077:
+            problems.append(f"{label}: directory must be chmod 700")
+        kept_dirs: list[str] = []
+        for d in dirs:
+            if d.startswith("."):
+                continue
+            if (here / d).is_symlink():
+                problems.append(f"{label}/{d}: symlinks are not allowed in held-out directories")
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
+        for name in files:
+            candidate = here / name
+            if candidate.is_symlink():
+                problems.append(f"{label}/{name}: symlinks are not allowed in held-out directories")
+                continue
+            if os.name == "posix" and stat.S_IMODE(candidate.stat().st_mode) & 0o077:
+                problems.append(f"{label}/{name}: file must be chmod 600")
     return problems
+
+
+def _in_root(candidate: Path, resolved_root: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(resolved_root)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def _scan_root(
@@ -76,9 +97,21 @@ def _scan_root(
     if not root.is_dir():
         found.problems.append(f"{label}: scenario root is not a directory")
         return
+    resolved_root = root.resolve()
     for entry in sorted(root.iterdir()):
         if entry.name.startswith("."):
             continue
+        if entry.is_symlink():
+            if origin == "heldout":
+                found.problems.append(
+                    f"{label}/{entry.name}: symlinks are not allowed in held-out directories"
+                )
+                continue
+            if not _in_root(entry, resolved_root):
+                found.problems.append(
+                    f"{label}/{entry.name}: symlinks escaping the scenario root are not allowed"
+                )
+                continue
         if entry.is_file():
             if entry.suffix in PACK_SUFFIXES:
                 found.problems.append(f"{label}/{entry.name}: packs belong in {label}/<domain>/")
@@ -90,6 +123,17 @@ def _scan_root(
             continue
         for item in sorted(entry.rglob("*")):
             relative = item.relative_to(root).as_posix()
+            if item.is_symlink():
+                if origin == "heldout":
+                    found.problems.append(
+                        f"{label}/{relative}: symlinks are not allowed in held-out directories"
+                    )
+                    continue
+                if not _in_root(item, resolved_root):
+                    found.problems.append(
+                        f"{label}/{relative}: symlinks escaping the scenario root are not allowed"
+                    )
+                    continue
             if item.suffix not in PACK_SUFFIXES or not item.is_file():
                 continue
             if item.parent != entry:
@@ -136,8 +180,9 @@ def collect(
     for root in roots:
         _scan_root(Path(root), str(root).rstrip("/") or ".", "public", found, anchor)
     if heldout_dir is not None:
-        heldout = Path(heldout_dir).expanduser().resolve()
-        problems = heldout_problems(heldout)
+        raw_heldout = Path(heldout_dir).expanduser()
+        heldout = raw_heldout.resolve()
+        problems = heldout_problems(heldout, raw_path=raw_heldout)
         if problems:
             found.problems.extend(problems)
         else:

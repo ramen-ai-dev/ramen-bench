@@ -47,6 +47,11 @@ def pack_doc(
     }
 
 
+class _NoAliasSafeDumper(yaml.SafeDumper):
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+
 def write_pack(
     root: Path, document: dict[str, Any], *, name: str | None = None, mode: int | None = None
 ) -> Path:
@@ -54,7 +59,7 @@ def write_pack(
     directory = root / domain
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (name or f"{document['pack']['id']}.yaml")
-    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    path.write_text(yaml.dump(document, Dumper=_NoAliasSafeDumper, sort_keys=False))
     if mode is not None:
         os.chmod(path, mode)
     return path
